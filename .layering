@@ -1,0 +1,10 @@
+# What this shared 64-bit kernel repository must not name (pdk tools/ci/layering.sh, docs/layering.md): the
+# architecture, SoC and board repositories above it, their boards, other devices
+pine ?phone
+pine64
+allwinner
+sun50i
+adaptation-
+belle
+open4all
+\b701\b
