@@ -20,7 +20,8 @@ live in the architecture repositories, which build the kernel with this reposito
   - `kernel/`, `klib/`, `nkern/`, `nkernsmp/`: casts and fields that held a pointer in 32 bits;
   - `memmodel/epoc/...` (the flexible memory model): virtual addresses and page-table indexes in `TLinAddr`, the
     address-space allocator's slab masks, the code-segment export directory with 8-byte entries;
-  - `drivers/` (local media, ECOMM, EDISP, the shared-chunk sound LDD) and `ewsrv/`: the same kind of casts.
+  - `drivers/` (local media, ECOMM, EDISP, the shared-chunk sound LDD) and `ewsrv/`: the same kind of casts;
+    `drivers/display/display.cpp` (the RDisplayChannel LDD): its physical addresses as `TPhysAddr`, not `TUint32`.
 - `os/kernel/lp64/p64loader.cpp`, `p64loader.h` -- the kernel-side reader of P64Image (the LP64 variant of
   E32Image that the pdk's `tools/emitter/p64image.py` writes): header checks, the 64-bit relocations, the 8-byte
   export directory, import resolution.
