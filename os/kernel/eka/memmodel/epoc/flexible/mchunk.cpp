@@ -370,7 +370,11 @@ TInt DMemModelChunk::PhysicalAddress(TInt aOffset, TInt aSize, TLinAddr& aKernel
 	}
 
 
+#if defined(__SYMBIAN_LP64__)
+TInt DMemModelChunk::DoCommit(TInt aOffset, TInt aSize, TCommitType aCommitType, TPhysAddr* aExtraArg)
+#else
 TInt DMemModelChunk::DoCommit(TInt aOffset, TInt aSize, TCommitType aCommitType, TUint32* aExtraArg)
+#endif
 	{
 	__KTRACE_OPT(KMMU,Kern::Printf("DMemModelChunk::DoCommit %x+%x type=%d extra=%08x",aOffset,aSize,aCommitType,aExtraArg));
 
@@ -393,7 +397,7 @@ TInt DMemModelChunk::DoCommit(TInt aOffset, TInt aSize, TCommitType aCommitType,
 
 	case DChunk::ECommitContiguousPhysical:
 #if defined(__SYMBIAN_LP64__)
-		r = MM::MemoryAddContiguous(iMemoryObject, MM::BytesToPages(aOffset), MM::BytesToPages(aSize), (TPhysAddr)(TUintPtr)aExtraArg);
+		r = MM::MemoryAddContiguous(iMemoryObject, MM::BytesToPages(aOffset), MM::BytesToPages(aSize), *aExtraArg);
 #else
 		r = MM::MemoryAddContiguous(iMemoryObject, MM::BytesToPages(aOffset), MM::BytesToPages(aSize), (TPhysAddr)aExtraArg);
 #endif
@@ -528,7 +532,11 @@ TInt DMemModelChunk::CheckRegion(TInt& aOffset, TInt& aSize)
 	}
 
 
+#if defined(__SYMBIAN_LP64__)
+TInt DMemModelChunk::Commit(TInt aOffset, TInt aSize, TCommitType aCommitType, TPhysAddr* aExtraArg)
+#else
 TInt DMemModelChunk::Commit(TInt aOffset, TInt aSize, TCommitType aCommitType, TUint32* aExtraArg)
+#endif
 	{
 	__KTRACE_OPT(KMMU,Kern::Printf("DMemModelChunk::Commit %x+%x type=%d extra=%08x",aOffset,aSize,aCommitType,aExtraArg));
 

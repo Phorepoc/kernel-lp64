@@ -211,7 +211,11 @@ public:
 	virtual TInt Adjust(TInt aNewSize);
 	virtual TInt AdjustDoubleEnded(TInt aBottom, TInt aTop);
 	virtual TInt CheckAccess();
+#if defined(__SYMBIAN_LP64__)
+	virtual TInt Commit(TInt aOffset, TInt aSize, TCommitType aCommitType=DChunk::ECommitDiscontiguous, TPhysAddr* aExtraArg=0);
+#else
 	virtual TInt Commit(TInt aOffset, TInt aSize, TCommitType aCommitType=DChunk::ECommitDiscontiguous, TUint32* aExtraArg=0);
+#endif
 	virtual TInt Allocate(TInt aSize, TInt aGuard=0, TInt aAlign=0);
 	virtual TInt Decommit(TInt aOffset, TInt aSize);
 	virtual TInt Lock(TInt aOffset, TInt aSize);
@@ -230,7 +234,11 @@ protected:
 public:
 	void SetFixedAddress(TLinAddr aAddr, TInt aInitialSize);
 	TInt SetAttributes(SChunkCreateInfo& aInfo);
+#if defined(__SYMBIAN_LP64__)
+	TInt DoCommit(TInt aOffset, TInt aSize, TCommitType aCommitType=DChunk::ECommitDiscontiguous, TPhysAddr* aExtraArg=0);
+#else
 	TInt DoCommit(TInt aOffset, TInt aSize, TCommitType aCommitType=DChunk::ECommitDiscontiguous, TUint32* aExtraArg=0);
+#endif
 	void DoDecommit(TInt aOffset, TInt aSize);
 	TInt CheckRegion(TInt& aOffset, TInt& aSize);
 public:

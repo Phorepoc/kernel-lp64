@@ -1411,7 +1411,11 @@ TChunkCreateInfo::iOwnsMemory set to true.
 
 @post Calling thread is in a critical section.
 */
+#if defined(__SYMBIAN_LP64__)
+EXPORT_C TInt Kern::ChunkCommitContiguous(DChunk* aChunk, TInt aOffset, TInt aSize, TPhysAddr& aPhysicalAddress)
+#else
 EXPORT_C TInt Kern::ChunkCommitContiguous(DChunk* aChunk, TInt aOffset, TInt aSize, TUint32& aPhysicalAddress)
+#endif
 	{
 	CHECK_PRECONDITIONS(MASK_THREAD_CRITICAL,"Kern::ChunkCommitContiguous");		
 	__KTRACE_OPT(KMMU,Kern::Printf("Kern::ChunkCommitContiguous aChunk=%08x, aOffset=%08x, aSize=%08x", aChunk, aOffset, aSize));
@@ -1455,12 +1459,20 @@ TChunkCreateInfo::iOwnsMemory set to false.
 
 @post Calling thread is in a critical section.
 */
+#if defined(__SYMBIAN_LP64__)
+EXPORT_C TInt Kern::ChunkCommitPhysical(DChunk* aChunk, TInt aOffset, TInt aSize, TPhysAddr aPhysicalAddress)
+#else
 EXPORT_C TInt Kern::ChunkCommitPhysical(DChunk* aChunk, TInt aOffset, TInt aSize, TUint32 aPhysicalAddress)
+#endif
 	{
 	CHECK_PRECONDITIONS(MASK_THREAD_CRITICAL,"Kern::ChunkCommitPhysical(DChunk* aChunk, TInt aOffset, TInt aSize, TUint32 aPhysicalAddress)");		
 	__KTRACE_OPT(KMMU,Kern::Printf("Kern::ChunkCommitPhysical aChunk=%08x, aOffset=%08x, aSize=%08x aPhysicalAddress=%08x", aChunk, aOffset, aSize, aPhysicalAddress));
 	__ASSERT_DEBUG(aChunk->iChunkType == ESharedKernelSingle || aChunk->iChunkType == ESharedKernelMultiple, K::Fault(K::EChunkCommitBadType));
+#if defined(__SYMBIAN_LP64__)
+	TInt r = aChunk->Commit(aOffset, aSize, DChunk::ECommitContiguousPhysical, &aPhysicalAddress);
+#else
 	TInt r = aChunk->Commit(aOffset, aSize, DChunk::ECommitContiguousPhysical, (TUint32*)aPhysicalAddress);
+#endif
 	__KTRACE_OPT(KMMU,Kern::Printf("Kern::ChunkCommit returns %d",r));
 	return r;
 	}
@@ -1500,12 +1512,20 @@ TChunkCreateInfo::iOwnsMemory set to false.
 
 @post Calling thread is in a critical section.
 */
+#if defined(__SYMBIAN_LP64__)
+EXPORT_C TInt Kern::ChunkCommitPhysical(DChunk* aChunk, TInt aOffset, TInt aSize, const TPhysAddr* aPhysicalAddressList)
+#else
 EXPORT_C TInt Kern::ChunkCommitPhysical(DChunk* aChunk, TInt aOffset, TInt aSize, const TUint32* aPhysicalAddressList)
+#endif
 	{
 	CHECK_PRECONDITIONS(MASK_THREAD_CRITICAL,"Kern::ChunkCommitPhysical(DChunk* aChunk, TInt aOffset, TInt aSize, const TUint32* aPhysicalAddressList)");		
 	__KTRACE_OPT(KMMU,Kern::Printf("Kern::ChunkCommitPhysical aChunk=%08x, aOffset=%08x, aSize=%08x aPhysicalAddressList=%08x", aChunk, aOffset, aSize, aPhysicalAddressList));
 	__ASSERT_DEBUG(aChunk->iChunkType == ESharedKernelSingle || aChunk->iChunkType == ESharedKernelMultiple, K::Fault(K::EChunkCommitBadType));
+#if defined(__SYMBIAN_LP64__)
+	TInt r = aChunk->Commit(aOffset, aSize, DChunk::ECommitDiscontiguousPhysical, (TPhysAddr*)aPhysicalAddressList);
+#else
 	TInt r = aChunk->Commit(aOffset, aSize, DChunk::ECommitDiscontiguousPhysical, (TUint32*)aPhysicalAddressList);
+#endif
 	__KTRACE_OPT(KMMU,Kern::Printf("Kern::ChunkCommit returns %d",r));
 	return r;
 	}

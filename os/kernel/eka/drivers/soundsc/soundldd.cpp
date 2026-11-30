@@ -2709,7 +2709,7 @@ TInt DBufferManager::CommitMemoryForBuffer(TInt aChunkOffset,TInt aSize,TBool& a
 	
 	// Try for physically contiguous memory first.
 	TInt r;	
-	TUint32 physicalAddress;	// LP64: Kern::ChunkCommitContiguous returns it in a TUint32 (contiguous RAM below 4 GiB, see README)
+	TPhysAddr physicalAddress;
 	r=Kern::ChunkCommitContiguous(iChunk,aChunkOffset,aSize,physicalAddress);
 	if (r==KErrNone)
 		{

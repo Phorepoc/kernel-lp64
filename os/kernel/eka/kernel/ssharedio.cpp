@@ -171,7 +171,11 @@ TInt DSharedIoBuffer::DoCreate(TPhysAddr aPhysAddr, TUint32 aSize, TUint aAttrib
 	c.iOperations = SChunkCreateInfo::EAdjust;
 	TInt r = K::TheKernelProcess->NewChunk(iChunk, c, iAddress);
 	if(r==KErrNone)
+#if defined(__SYMBIAN_LP64__)
+		r = iChunk->Commit(0, aSize, DChunk::ECommitContiguousPhysical, &aPhysAddr);
+#else
 		r = iChunk->Commit(0, aSize, DChunk::ECommitContiguousPhysical, (TUint32*)aPhysAddr);
+#endif
 	iSize = aSize;
 	__KTRACE_OPT(KMMU,Kern::Printf("DSharedIoBuffer::DoCreate returns %d iAddress=%x",r,iAddress));
 	return r;

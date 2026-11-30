@@ -1469,7 +1469,11 @@ public:
 	virtual TInt Adjust(TInt aNewSize)=0;
 	virtual TInt AdjustDoubleEnded(TInt aBottom, TInt aTop)=0;
 	virtual TInt CheckAccess()=0;
+#if defined(__SYMBIAN_LP64__)
+	virtual TInt Commit(TInt aOffset, TInt aSize, TCommitType aCommitType=DChunk::ECommitDiscontiguous, TPhysAddr* aExtraArg=0)=0;
+#else
 	virtual TInt Commit(TInt aOffset, TInt aSize, TCommitType aCommitType=DChunk::ECommitDiscontiguous, TUint32* aExtraArg=0)=0;
+#endif
 	virtual TInt Allocate(TInt aSize, TInt aGuard=0, TInt aAlign=0)=0;
 	virtual TInt Decommit(TInt aOffset, TInt aSize)=0;
 	virtual TInt Lock(TInt aOffset, TInt aSize)=0;

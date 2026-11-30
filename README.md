@@ -32,16 +32,6 @@ live in the architecture repositories, which build the kernel with this reposito
 The user-visible kernel headers (`include/e32*.h`, `u32*.h`), `common/` and `euser/` are not here: they belong to
 the user-side type model in core (`os/toolchain/shims/lp64_eka`), and the kernel build takes them from there.
 
-## Known limits
-
-- `Kern::ChunkCommitContiguous` and `DChunk::Commit` return a contiguous commit's physical address in a `TUint32`
-  (the 2010 API). The sound LDD keeps that 32-bit local, so a contiguous buffer above 4 GiB would be truncated. The
-  64-bit boards keep Symbian's RAM below 4 GiB; widening the API is open work.
-- `memmodel/epoc/flexible/mkernel.cpp` gives a user thread stack request below two pages 0x5000 bytes (the floor the
-  32-bit x86 kernel already has): stack sizes in the source are sized for 32-bit frames.
-- `drivers/soundsc/soundldd.cpp` frees a completed play request before it wakes the client. That is a race fix
-  that applies to every architecture; the 32-bit kernels do not have it yet.
-
 ## Licence
 
 The overlays are Nokia's files with Phorepoc's changes and keep Nokia's notice; see `NOTICE` and `LICENSES/`.
