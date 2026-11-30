@@ -22,6 +22,15 @@ live in the architecture repositories, which build the kernel with this reposito
     address-space allocator's slab masks, the code-segment export directory with 8-byte entries;
   - `drivers/` (local media, ECOMM, EDISP, the shared-chunk sound LDD) and `ewsrv/`: the same kind of casts;
     `drivers/display/display.cpp` (the RDisplayChannel LDD): its physical addresses as `TPhysAddr`, not `TUint32`.
+    `drivers/pipe/dpipe.cpp` + `include/drivers/dpipe.h` (the Open C pipe LDD): the same casts, `operator new` on
+    `TSizeT`; `drivers/camerasc/cameraldd.cpp`: the shared-chunk camera LDD of the 2010 release's `BRANCH_RCL_3`, which
+    the boards restore (it is not in the pinned kernel source), its int request arguments cast through `TLinAddr`.
+- `os/symbian-2010/` -- whole-file overlays of kernel-side files of other packages, by their path under the
+  `symbian-2010` source tree: the Graphics Resource channel (`graphicsresourceimplementation/src/sgchannel.cpp`:
+  `EControlResourceDataAddress` writes the 64-bit address to its second argument instead of returning it in the
+  `TInt` result; core's LP64 copy of `sgdevice.inl` passes it) and the reference surface manager
+  (`surfacemgrcommon/src/extension.cpp`, `surfacemanagerdriver.cpp`: physical addresses as `TPhysAddr`, page lists and
+  kernel addresses at their LP64 types, int arguments through `TLinAddr`).
 - `os/kernel/lp64/p64loader.cpp`, `p64loader.h` -- the kernel-side reader of P64Image (the LP64 variant of
   E32Image that the pdk's `tools/emitter/p64image.py` writes): header checks, the 64-bit relocations, the 8-byte
   export directory, import resolution.
