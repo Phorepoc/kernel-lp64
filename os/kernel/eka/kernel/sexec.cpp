@@ -1937,6 +1937,10 @@ TInt ExecHandler::ThreadCreate(const TDesC8& aName, TOwnerType aType, SThreadCre
 		if (info.iTotalSize > (TInt)sizeof(SThreadCreateInfo))
 			kumemget32( (&info)+1, (&aInfo)+1, info.iTotalSize-(TInt)sizeof(SThreadCreateInfo) );
 		info.iType=EThreadUser;
+		// LP64: a thread's stack size was chosen for 32-bit frames (GOOM's 8 KB watcher overflowed in EGL); twice
+		// that, as the 64-bit link gives an EXE's main thread twice its EPOCSTACKSIZE
+		if (info.iUserStackSize <= KMaxTInt / 2)
+			info.iUserStackSize *= 2;
 		info.iSupervisorStackSize=0;	// zero means use default value
 		info.iSupervisorStack=NULL;
 		info.iInitialThreadPriority=EThrdPriorityNormal;
