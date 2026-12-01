@@ -2592,7 +2592,13 @@ TInt K::KernelHal(TInt aFunction, TAny* a1, TAny* a2)
 			{
 			TMemoryInfoV1Buf infoBuf;
 			TMemoryInfoV1& info=infoBuf();
-			info.iTotalRamInBytes=TheSuperPage().iTotalRamSize;
+			{	// LP64: iTotalRamSize is 64-bit (RAM above 2 GB); the HAL's TInt bytes saturate at the last page below
+				// 2 GB, as Kern::FreeRamInBytes -- a plain assignment wrapped negative (3 GB phone: FBSERV's
+				// UserHeap::ChunkHeap(min, Min(EMemoryRAM, ...)) got max < min -> USER 41, boot 3470)
+			const TUint64 total = TheSuperPage().iTotalRamSize;
+			const TUint64 cap = (TUint64)KMaxTInt & ~(TUint64)0xFFF;	// (4 KB pages on both LP64 ports)
+			info.iTotalRamInBytes = (TInt)(total > cap ? cap : total);
+			}
 			info.iTotalRomInBytes=TheSuperPage().iTotalRomSize;
 			info.iMaxFreeRamInBytes=K::MaxFreeRam;
 			NKern::LockSystem();
