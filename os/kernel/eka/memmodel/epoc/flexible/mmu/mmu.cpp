@@ -614,6 +614,15 @@ TUint Mmu::FreeRamInPages()
 	return iRamPageAllocator->FreeRamInPages()+ThePager.NumberOfFreePages();
 	}
 
+#if defined(__SYMBIAN_LP64__)
+// Phorepoc LP64: the exact free RAM for kernel-side board code (status strip, PhoneLab profile). The TInt APIs
+// (Kern::FreeRamInBytes, HAL EKernelHalMemoryInfo) saturate at 2 GB by contract.
+extern "C" TUint64 Lp64FreeRamInBytes()
+	{
+	return (TUint64)TheMmu.FreeRamInPages() << KPageShift;
+	}
+#endif
+
 
 TUint Mmu::TotalPhysicalRamPages()
 	{
