@@ -31,6 +31,14 @@ live in the architecture repositories, which build the kernel with this reposito
   `TInt` result; core's LP64 copy of `sgdevice.inl` passes it) and the reference surface manager
   (`surfacemgrcommon/src/extension.cpp`, `surfacemanagerdriver.cpp`: physical addresses as `TPhysAddr`, page lists and
   kernel addresses at their LP64 types, int arguments through `TLinAddr`).
+- `os/symbian-rcl3/` -- the same for files of the `symbian-rcl3` source tree: the WLAN logical device
+  (`oss.FCL.sf.os.wlan`: `wlan_bearer/wlanldd`, the UMAC, OSA and LDD, and the `wlan_plat/wlan_hal_api` types).
+  `TPacketId` is pointer-sized (the UMAC passes a pointer as the packet id); the OSA heap's placement `new` takes
+  `size_t`, its hardware-chunk id is the chunk's address as a `TLinAddr`; the frame transfer block's own addresses
+  are `TLinAddr` (the block is shared kernel/user memory, both sides 64-bit); the Rx buffer lists stay 32-bit offsets
+  from the Rx chunk. The `EControlFastAllocTxBuffer` fast control returns the Tx meta header's offset from the
+  transfer block in its `TInt` result (never 0: the block's queues come first) and `RPcmNetCardIf::AllocTxBuffer`
+  adds the block's user address back.
 - `os/kernel/lp64/p64loader.cpp`, `p64loader.h` -- the kernel-side reader of P64Image (the LP64 variant of
   E32Image that the pdk's `tools/emitter/p64image.py` writes): header checks, the 64-bit relocations, the 8-byte
   export directory, import resolution.
