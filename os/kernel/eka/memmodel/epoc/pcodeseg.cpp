@@ -153,7 +153,9 @@ TLibraryFunction DEpocCodeSeg::Lookup(TInt aOrdinal)
 	if (aOrdinal <= xdc)
 		{
 		UNLOCK_USER_MEMORY();
-		TLibraryFunction f=(TLibraryFunction)xd[aOrdinal];
+		// PHOREPOC SoP64: a 32-bit code segment's directory has 4-byte entries (its run addresses, the 32-bit view)
+		TLibraryFunction f=(iAttr & KCodeSegAttSop64) ? (TLibraryFunction)(TLinAddr)((const TUint32*)(xd + 1) - 1)[aOrdinal]
+			: (TLibraryFunction)xd[aOrdinal];
 		LOCK_USER_MEMORY();
 		if ((TLinAddr)f == iFileEntryPoint)
 			f = NULL;
