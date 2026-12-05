@@ -1237,7 +1237,19 @@ void DThread::CloseCreatedHeap()
 		return;
 	TInt c = 0;
 	TInt* h = NULL;
-	XTRAP(r, XT_DEFAULT, h = pA->GetHandleList(c));
+	if (iOwningProcess->iAttributes & DProcess::ESop64)
+		{
+		// PHOREPOC SoP64: a 32-bit thread's heap is a 32-bit RAllocator in user memory (vptr, iAccessCount, iHandleCount
+		// @8, iHandles @12), reached through the 4 GB + x alias; GetHandleList would read it with the LP64 layout
+		TUint32 w[2] = {0, 0};
+		XTRAP(r, XT_DEFAULT, kumemget32(w, (const TAny*)(KSop64AliasBase + (TUint32)(TLinAddr)pA + 8), sizeof(w)));
+		c = (TInt)w[0];
+		h = w[1] ? (TInt*)(KSop64AliasBase + w[1]) : NULL;
+		}
+	else
+		{
+		XTRAP(r, XT_DEFAULT, h = pA->GetHandleList(c));	// a multi-statement macro: keep the braces
+		}
 	__KTRACE_OPT(KTHREAD,Kern::Printf("RUserAllocator::SvClose() r=%d c=%d",r,c));
 	if (r!=KErrNone || (TUint)c>(TUint)RAllocator::EMaxHandles)
 		return;
