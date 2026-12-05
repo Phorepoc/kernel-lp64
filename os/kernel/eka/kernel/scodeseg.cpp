@@ -464,14 +464,27 @@ TInt DCodeSeg::WriteCallList(SDblQue& aList, TLinAddr* aEpList, TBool aInitData)
 	SDblQueLink* anchor=&aList.iA;
 	SDblQueLink* pL=aList.First();
 	TAny* p=NULL;
-	for (; !p && pL!=anchor; pL=pL->iNext, ++aEpList)
+	// PHOREPOC SoP64: a 32-bit process reads a TUint32 list; an entry point is its 32-bit view (4 GB + x cut to x)
+	const TBool sop64 = !!(TheCurrentThread->iOwningProcess->iAttributes & DProcess::ESop64);
+	TUint8* dst = (TUint8*)aEpList;
+	for (; !p && pL!=anchor; pL=pL->iNext)
 		{
 		DCodeSeg* pS=_LOFF(pL, DCodeSeg, iTempLink);
 		if (aInitData)
 			pS->InitData();
 		TLinAddr ep=pS->iEntryPtVeneer;
-		__KTRACE_OPT(KDLL,Kern::Printf("Writing EP %08x->%08x",ep,aEpList));
-		p=Kern::KUSafeWrite(aEpList, &ep, sizeof(TLinAddr));
+		__KTRACE_OPT(KDLL,Kern::Printf("Writing EP %08x->%08x",ep,dst));
+		if (sop64)
+			{
+			const TUint32 ep32 = (TUint32)ep;
+			p=Kern::KUSafeWrite(dst, &ep32, sizeof(ep32));
+			dst += sizeof(ep32);
+			}
+		else
+			{
+			p=Kern::KUSafeWrite(dst, &ep, sizeof(TLinAddr));
+			dst += sizeof(TLinAddr);
+			}
 		}
 	TInt r=p?ECausedException:0;
 	__KTRACE_OPT(KDLL,Kern::Printf("<DCodeSeg::WriteCallList %d",r));
