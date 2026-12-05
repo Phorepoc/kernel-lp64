@@ -1099,7 +1099,7 @@ TInt DThread::ReadAndParseDesHeader(const TAny* aSrc, TDesHeader& aDest)
 			{
 			// we have just read the first word, so decode the descriptor type
 			type = *(TUint32*)pDest >> KShiftDesType8;
-			length = LengthLookup[type];
+			length = (pP->iAttributes & DProcess::ESop64) ? KSop64DesLength[type] : LengthLookup[type];
 			// invalid descriptor type will have length 0 which will get decrease by 'l' and
 			// terminate the loop with length < 0
 			}
@@ -1122,6 +1122,8 @@ TInt DThread::ReadAndParseDesHeader(const TAny* aSrc, TDesHeader& aDest)
 #ifdef __BROADCAST_CACHE_MAINTENANCE__
 	t.iPagingExcTrap = NULL;  // in case we broke out of the loop and skipped XTRAP_PAGING_END
 #endif
+	if (length == 0 && (pP->iAttributes & DProcess::ESop64))
+		Sop64WidenDesHeader((TRawDesHeader&)aDest);
 	return length == 0 ? K::ParseDesHeader(aSrc, (TRawDesHeader&)aDest, aDest) : KErrBadDescriptor;
 	}
 

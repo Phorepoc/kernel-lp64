@@ -2348,6 +2348,20 @@ private:
 	TUint32 iData[4];	// LP64: 16-byte pointer headers
 	};
 
+// PHOREPOC SoP64 S6: a 32-bit process's descriptor headers are the ILP32 ones (TPtrC 8 bytes, TPtr / TBufC-pointer 12):
+// the header readers use these lengths, then widen the raw words in place to the LP64 form. A 32-bit pointer x is
+// the process's memory at 4 GB + x for the kernel (the arm64 alias, mmboot.h KUserWindowBase): high word 1.
+const TUintPtr KSop64AliasBase = (TUintPtr)1 << 32;	// arm64 mmboot.h KUserWindowBase
+static const TUint8 KSop64DesLength[16]={4,8,12,8,12,0,0,0,0,0,0,0,0,0,0,0};
+inline void Sop64WidenDesHeader(TRawDesHeader& aH)
+	{
+	const TUint type = aH[0] >> KShiftDesType8;
+	if (type == EPtrC)
+		{ aH[2] = aH[1]; aH[3] = aH[2] ? 1 : 0; aH[1] = 0; }
+	else if (type == EPtr || type == EBufCPtr)
+		aH[3] = aH[2] ? 1 : 0;
+	}
+
 /********************************************
  * Functions defined in kernel layer 1
  ********************************************/

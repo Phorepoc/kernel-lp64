@@ -3777,6 +3777,7 @@ TInt K::USafeReadAndParseDesHeader(TAny* aDesPtr, TDesHeader& aOut)
 	static const TUint8 LengthLookup[16]={4,16,16,8,16,0,0,0,0,0,0,0,0,0,0,0};	// LP64
 	TRawDesHeader header;
 	const TUint32* pS=(const TUint32*)aDesPtr;
+	const TBool sop64 = !!(TheCurrentThread->iOwningProcess->iAttributes & DProcess::ESop64);
 #if defined(__SYMBIAN_LP64__)
 	if (!pS || (TIntPtr(pS)&3)!=0)
 #else
@@ -3786,11 +3787,13 @@ TInt K::USafeReadAndParseDesHeader(TAny* aDesPtr, TDesHeader& aOut)
 	if (K::USafeRead(pS,&header[0],sizeof(TUint32)))
 		return KErrBadDescriptor;
 	TInt type=header[0]>>KShiftDesType8;
-	TInt l=LengthLookup[type];
+	TInt l=sop64 ? KSop64DesLength[type] : LengthLookup[type];
 	if (l==0)
 		return KErrBadDescriptor;
 	if (l>(TInt)sizeof(TUint32) && K::USafeRead(pS+1,&header[1],l-sizeof(TUint32)))
 		return KErrBadDescriptor;
+	if (sop64)
+		Sop64WidenDesHeader(header);
 	return K::ParseDesHeader(aDesPtr, header, aOut);
 	}
 

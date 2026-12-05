@@ -240,6 +240,26 @@ EXPORT_C const TUint8* Kern::KUDesInfo(const TDesC8& aSrc, TInt& aLength, TInt& 
 	aMaxLength=-1;	// if descriptor not writeable
 	const TUint8* p=NULL;
 	const TAny** pA=(const TAny**)&aSrc;
+#if defined(__SYMBIAN_LP64__)
+	if (TheCurrentThread->iOwningProcess->iAttributes & DProcess::ESop64)
+		{
+		// PHOREPOC SoP64 S6: the ILP32 layout (TPtrC = {hdr, ptr32}, TPtr / TBufC-pointer = {hdr, max, ptr32}); a 32-bit
+		// pointer x is the process's memory at KSop64AliasBase + x
+		const TUint8* d=(const TUint8*)&aSrc;
+		TUint32 x=0;
+		switch(type)
+			{
+			case EBufC: return d+4;
+			case EPtrC: kumemget32(&x,d+4,4); return x ? (const TUint8*)(KSop64AliasBase+x) : NULL;
+			case EPtr: kumemget32(&x,d+8,4); p=x ? (const TUint8*)(KSop64AliasBase+x) : NULL; break;
+			case EBuf: p=d+8; break;
+			case EBufCPtr: kumemget32(&x,d+8,4); p=(const TUint8*)(KSop64AliasBase+x)+4; break;
+			default: K::PanicKernExec(EKUDesInfoInvalidType);
+			}
+		kumemget32(&aMaxLength,d+4,sizeof(TInt));
+		return p;
+		}
+#endif
 	switch(type)
 		{
 #if defined(__SYMBIAN_LP64__)
@@ -305,8 +325,22 @@ EXPORT_C void Kern::KUDesSetLength(TDes8& aDes, TInt aLength)
 	kumemput32(&aDes,deshdr,sizeof(TUint32));
 	if (type==EBufCPtr)
 		{
+#if defined(__SYMBIAN_LP64__)
+		// LP64: the TBufC pointer is a 64-bit word at offset 8 (reading 32 bits of it lost the high half). PHOREPOC
+		// SoP64 S6: a 32-bit process's is a 32-bit word there, at KSop64AliasBase + x for the kernel.
+		TUintPtr bufcptr=0;
+		if (TheCurrentThread->iOwningProcess->iAttributes & DProcess::ESop64)
+			{
+			TUint32 x;
+			kumemget32(&x,(const TUint8*)&aDes+8,sizeof(x));
+			bufcptr=KSop64AliasBase+x;
+			}
+		else
+			kumemget32(&bufcptr,(const TUint8*)&aDes+8,sizeof(bufcptr));
+#else
 		TUint32 bufcptr;
 		kumemget32(&bufcptr,(&aDes)+1,sizeof(bufcptr));
+#endif
 		kumemput32((TAny*)bufcptr,deshdr+1,sizeof(TUint32));
 		}
 	}
