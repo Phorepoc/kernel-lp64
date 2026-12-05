@@ -210,6 +210,11 @@ TInt DMemModelProcess::DoCreate(TBool aKernelProcess, TProcessCreateInfo& aInfo)
 		}
 	else
 		{
+		if (aInfo.iAttr & KCodeSegAttSop64)
+			iAttributes |= ESop64;		// SoP64: a 32-bit ARM EXE; the board's address-space switch adds the low-4 GB view
+		}
+	if (!aKernelProcess)
+		{
 		r = MM::AddressSpaceAlloc(iPageDir);
 		if (r>=0)
 			{

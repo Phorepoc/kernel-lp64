@@ -1613,6 +1613,10 @@ struct SCodeSegEntry
 	DLibrary* iLib;		// client representation object (DLibrary or DxxDevice)
 	};
 
+// PHOREPOC SoP64 (sop64.md S4): the loader marks a 32-bit ARM EXE's code segment with this TCodeSegCreateInfo::iAttr
+// bit (free in e32ldr_private.h's ECodeSegAtt* set); DMemModelProcess::DoCreate turns it into DProcess::ESop64.
+const TUint32 KCodeSegAttSop64 = 0x01000000;
+
 class DProcess : public DObject
 	{
 public:
@@ -1723,6 +1727,7 @@ public:
 							EDataPaged 		= 0x00000004,	// Set when the process is data paged
 							EStaticCallsDone= 0x00000010,   // Set after static constructors are called
 							EResumed		= 0x00010000,
+							ESop64			= 0x00000100,	// PHOREPOC SoP64: a 32-bit ARM process (KCodeSegAttSop64 on its EXE)
 							EBeingLoaded	= 0x08000000,
 							ESupervisor		= (TInt)0x80000000,
 							};
