@@ -673,7 +673,8 @@ void DCodeSeg::ScheduleKernelCleanup(TBool aImmed)
 TInt DCodeSeg::Create(TCodeSegCreateInfo& aInfo, DProcess* aProcess)
 	{
 	const TInt KValidAttrMask =
-		ECodeSegAttKernel | ECodeSegAttGlobal | ECodeSegAttFixed | ECodeSegAttABIMask | ECodeSegAttHDll | ECodeSegAttExpVer | ECodeSegAttNmdExpData | ECodeSegAttSMPSafe;
+		ECodeSegAttKernel | ECodeSegAttGlobal | ECodeSegAttFixed | ECodeSegAttABIMask | ECodeSegAttHDll | ECodeSegAttExpVer | ECodeSegAttNmdExpData | ECodeSegAttSMPSafe
+		| KCodeSegAttSop64;	// PHOREPOC SoP64: a 32-bit module (4-byte export directory entries)
 	
 	__KTRACE_OPT(KDLL,Kern::Printf("DCodeSeg::Create %08x file %S ver %08x process %O",this,&aInfo.iFileName,aInfo.iModuleVersion,aProcess));
 	TInt32 uid1=aInfo.iUids.iUid[0].iUid;
