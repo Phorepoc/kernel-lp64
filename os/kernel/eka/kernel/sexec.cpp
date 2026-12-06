@@ -2772,6 +2772,12 @@ static TIntPtr GlobalUserData[EMaxGlobalUserData] = {0};
 
 TIntPtr ExecHandler::GetGlobalUserData(TInt aIndex)
 	{
+	// PHOREPOC SoP64: every slot points into a 64-bit process's user data (the locale DLL's LCharSet: 64-bit structs and
+	// pointers). A 32-bit process gets 0, i.e. euser's own built-in default (GetLocaleCharSet's fallback) -- its truncated
+	// pointer made Mem::GetDefaultMatchingTable read NULL in a 32-bit eshell `dir` (boot 3858). A 32-bit copy of the locale
+	// tables is the later, localised answer.
+	if (TheCurrentThread->iOwningProcess->iAttributes & DProcess::ESop64)
+		return 0;
 	if(TUint(aIndex)<TUint(EMaxGlobalUserData))
 		return GlobalUserData[aIndex];
 	return 0;
