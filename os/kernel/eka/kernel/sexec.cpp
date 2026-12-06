@@ -515,7 +515,7 @@ TUint ExecHandler::ProcessFlags(DProcess* aProcess)
 	{
 
 	__KTRACE_OPT(KEXEC,Kern::Printf("Exec::ProcessFlags"));
-	return aProcess->iFlags;
+	return aProcess->iFlags | ((aProcess->iAttributes & DProcess::ESop64) ? KProcessFlagSop64 : 0);
 	}
 
 TUint ExecHandler::ThreadProcessFlags(DThread* aThread)
@@ -525,7 +525,8 @@ TUint ExecHandler::ThreadProcessFlags(DThread* aThread)
 	{
 
 	__KTRACE_OPT(KEXEC,Kern::Printf("Exec::ThreadProcessFlags"));
-	return aThread->iOwningProcess->iFlags;
+	DProcess* p = aThread->iOwningProcess;
+	return p->iFlags | ((p->iAttributes & DProcess::ESop64) ? KProcessFlagSop64 : 0);	// (RMessagePtr2::ClientProcessFlags)
 	}
 
 void ExecHandler::ProcessSetFlags(DProcess* aProcess, TUint aClearMask, TUint aSetMask)
