@@ -1928,14 +1928,52 @@ TInt ExecHandler::ThreadCreate(const TDesC8& aName, TOwnerType aType, SThreadCre
 	__KTRACE_OPT(KEXEC,Kern::Printf("Exec::ThreadCreate %S",&n));
 	TUint32 infoBuf[KMaxThreadCreateInfo/sizeof(TUint32)];
 	SThreadCreateInfo& info = *(SThreadCreateInfo*)infoBuf;
-	kumemget32(&info, &aInfo, sizeof(SThreadCreateInfo));
-	TInt r = ( (info.iTotalSize < (TInt)sizeof(SThreadCreateInfo)) || (info.iTotalSize > KMaxThreadCreateInfo) || (info.iTotalSize & 7) )
-		? KErrArgument : KErrNone;
-	if (info.iUserStackSize < KMaxThreadCreateInfo*2)
+	const TBool sop64 = !!(TheCurrentThread->iOwningProcess->iAttributes & DProcess::ESop64);
+	TInt r = KErrNone;
+	if (sop64)
+		{
+		// PHOREPOC SoP64 S6: a 32-bit process passes the ILP32 SThreadCreateInfo (48 bytes) or SStdEpocThreadCreateInfo
+		// (64): 4-byte pointers, an 8-byte TPtrC. Rebuilt as the LP64 struct with the 32-bit values themselves --
+		// Arm64_EnterUser writes the ILP32 form back to the new thread's stack from them (and the name is replaced below).
+		TUint32 w[16];
+		memclr(w, sizeof(w));
+		kumemget32(w, &aInfo, 48);
+		const TInt total32 = (TInt)w[11];
+		if (total32 != 48 && total32 != 64)
+			r = KErrArgument;
+		else
+			{
+			if (total32 == 64)
+				kumemget32(w + 12, ((const TUint8*)&aInfo) + 48, 16);
+			memclr(infoBuf, sizeof(infoBuf));
+			info.iHandle = (TAny*)(TLinAddr)w[0];			info.iType = (TInt)w[1];
+			info.iFunction = (TThreadFunction)(TLinAddr)w[2];	info.iPtr = (TAny*)(TLinAddr)w[3];
+			info.iSupervisorStack = (TAny*)(TLinAddr)w[4];	info.iSupervisorStackSize = (TInt)w[5];
+			info.iUserStack = (TAny*)(TLinAddr)w[6];		info.iUserStackSize = (TInt)w[7];
+			info.iInitialThreadPriority = (TInt)w[8];
+			info.iTotalSize = (TInt)sizeof(SThreadCreateInfo);
+			if (total32 == 64)
+				{
+				SStdEpocThreadCreateInfo& s = (SStdEpocThreadCreateInfo&)info;
+				s.iAllocator = (RAllocator*)(TLinAddr)w[12];	s.iHeapInitialSize = (TInt)w[13];
+				s.iHeapMaxSize = (TInt)w[14];					s.iFlags = w[15];
+				info.iTotalSize = (TInt)((sizeof(SStdEpocThreadCreateInfo) + 7) & ~7);
+				}
+			}
+		}
+	else
+		{
+		kumemget32(&info, &aInfo, sizeof(SThreadCreateInfo));
+		r = ( (info.iTotalSize < (TInt)sizeof(SThreadCreateInfo)) || (info.iTotalSize > KMaxThreadCreateInfo) || (info.iTotalSize & 7) )
+			? KErrArgument : KErrNone;
+		}
+	if (r==KErrNone && info.iUserStackSize < KMaxThreadCreateInfo*2)
 		r=KErrArgument;
+	if (sop64 && r != KErrNone)
+		Kern::Printf("[thr32] ThreadCreate %S refused: total %d stack %d -> %d", &n, info.iTotalSize, info.iUserStackSize, r);
 	if (r==KErrNone)
 		{
-		if (info.iTotalSize > (TInt)sizeof(SThreadCreateInfo))
+		if (!sop64 && info.iTotalSize > (TInt)sizeof(SThreadCreateInfo))
 			kumemget32( (&info)+1, (&aInfo)+1, info.iTotalSize-(TInt)sizeof(SThreadCreateInfo) );
 		info.iType=EThreadUser;
 		// LP64: a thread's stack size was chosen for 32-bit frames (GOOM's 8 KB watcher overflowed in EGL); twice
