@@ -55,6 +55,10 @@ static TUint8* RomAlloc(u32 aSize, u32 aAlign)
 	if (RomCursor > KUserRomSize) Die("ROM full");
 	return p;
 	}
+// a ROM image's capabilities: every DEFINED one, as rombuild leaves them after the loader's AllCapabilities mask.
+// All 64 bits set made each ROM process a superset of any DLL (whose caps the loader reports masked), so ECom's
+// "client caps within the plugin's" check refused every plugin to a capability-checked ROM client.
+const TUint32 KP64RomAllCaps = (1u << ECapability_Limit) - 1;
 const TInt KMaxRomRefs = 96;	// the DLLs one image imports from (24 -> 96, the ui set: eikcoctl imports 48)
 struct SRomImage
 	{
@@ -249,7 +253,7 @@ static TLinAddr BuildRomFiles(TRomHeader& rh, TRomRootDirectoryList& aRoot)
 			d.iCodeAddress = RomVa(exp); d.iCodeSize = d.iTextSize = sizeof(TLinAddr);
 			d.iExportDir = RomVa(exp); d.iExportDirCount = 1;
 			d.iFlags = KRomImageFlagDevice | 0x20u | 0x1u;		// | Eka2 entry | KImageDll (rombuild.py)
-			d.iS.iCaps[0] = 0xFFFFFFFFu; d.iS.iCaps[1] = 0xFFFFFFFFu;
+			d.iS.iCaps[0] = KP64RomAllCaps; d.iS.iCaps[1] = 0;
 			d.iHardwareVariant = 0x01000000u;
 			d.iModuleVersion = 0x000A0000u;
 			n.iAddr = RomVa(&d);
@@ -324,7 +328,7 @@ static TLinAddr BuildRomFiles(TRomHeader& rh, TRomRootDirectoryList& aRoot)
 			h.iPriority = EPriorityForeground;
 			}
 		h.iS.iSecureId = hi.iUid3;
-		h.iS.iCaps[0] = 0xFFFFFFFFu; h.iS.iCaps[1] = 0xFFFFFFFFu;
+		h.iS.iCaps[0] = KP64RomAllCaps; h.iS.iCaps[1] = 0;
 		h.iHardwareVariant = 0x01000000u;
 		h.iModuleVersion = 0x000A0000u;
 		n.iAddr = RomVa(&h);
