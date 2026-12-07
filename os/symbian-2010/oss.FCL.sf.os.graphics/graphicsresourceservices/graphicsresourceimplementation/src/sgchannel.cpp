@@ -48,7 +48,17 @@ TInt DSgChannel::Request(TInt aFunction, TAny* a1, TAny* a2)
 	case RSgDevice::EControlCreateResource:
 		{
 		RSgDevice::TCreateResourceArgs args;
-		kumemget32(&args, a1, sizeof(RSgDevice::TCreateResourceArgs));
+		if (Kern::CurrentProcess().iAttributes & DProcess::ESop64)
+			{
+			// PHOREPOC SoP64: a 32-bit client's layout (4-byte iMetaData pointer, 12 bytes in all)
+			TUint32 a32[3];
+			kumemget32(a32, a1, sizeof(a32));
+			args.iAttributes = a32[0];
+			args.iMetaData = (const TDesC8*)(TLinAddr)a32[1];
+			args.iDataSize = (TInt)a32[2];
+			}
+		else
+			kumemget32(&args, a1, sizeof(RSgDevice::TCreateResourceArgs));
 		TInt metaDataSize, maxMetaDataSize;
 		Kern::KUDesInfo(*args.iMetaData, metaDataSize, maxMetaDataSize);
 		__ASSERT_ALWAYS(metaDataSize <= KSgMaxMetaDataSize, Panic(ESgPanicMetaDataSizeTooBig));
@@ -97,6 +107,15 @@ TInt DSgChannel::Request(TInt aFunction, TAny* a1, TAny* a2)
 		// LP64: a user address does not fit the TInt result -- it goes to a2, which the LP64 user side passes
 		// (RSgDevice::ResourceDataAddress, core's LP64 copy of sgdevice.inl)
 		TAny* addr = ResourceDataAddress(id);
+		if (Kern::CurrentProcess().iAttributes & DProcess::ESop64)
+			{
+			// PHOREPOC SoP64: a 32-bit client's addresses fit 32 bits; the stock client (no a2) takes it as the result
+			TUint32 addr32 = (TUint32)(TLinAddr)addr;
+			if (!a2)
+				return (TInt)addr32;
+			kumemput32(a2, &addr32, sizeof(addr32));
+			return KErrNone;
+			}
 		kumemput(a2, &addr, sizeof(addr));
 		return KErrNone;
 		}
