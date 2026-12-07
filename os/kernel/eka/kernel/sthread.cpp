@@ -1263,8 +1263,15 @@ void DThread::CloseCreatedHeap()
 		// @8, iHandles @12), reached through the 4 GB + x alias; GetHandleList would read it with the LP64 layout
 		// a translation-probed read, not XTRAP + kumemget or Kern::SafeRead: the arm64 kernel has no fault recovery yet, and the heap's chunk may
 		// already be gone (a thread's own heap whose chunk closed with its handles: a translation fault = a kernel fault)
-		TUint32 w[2] = {0, 0};
-		r = Sop64ProbedRead((const TAny*)(KSop64AliasBase + (TUint32)(TLinAddr)pA + 8), w, sizeof(w)) ? KErrBadDescriptor : KErrNone;
+		// RUserAllocator::GetHandleList's rule kept: drop iAccessCount (@4), close the handles only when it reaches zero
+		// -- a thread sharing its creator's heap must not close that heap's chunk at its exit
+		TUint32 w[3] = {0, 0, 0};
+		TInt* access = (TInt*)(KSop64AliasBase + (TUint32)(TLinAddr)pA + 4);
+		r = Sop64ProbedRead(access, w, sizeof(w)) ? KErrBadDescriptor : KErrNone;
+		if (r == KErrNone && (TInt)__e32_atomic_add_ord32(access, (TUint32)-1) != 1)
+			w[1] = w[2] = 0;		// still in use: nothing to close
+		w[0] = w[1];
+		w[1] = w[2];
 		c = (TInt)w[0];
 		h = w[1] ? (TInt*)(KSop64AliasBase + w[1]) : NULL;
 		}
