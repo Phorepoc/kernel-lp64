@@ -1241,8 +1241,10 @@ void DThread::CloseCreatedHeap()
 		{
 		// PHOREPOC SoP64: a 32-bit thread's heap is a 32-bit RAllocator in user memory (vptr, iAccessCount, iHandleCount
 		// @8, iHandles @12), reached through the 4 GB + x alias; GetHandleList would read it with the LP64 layout
+		// Kern::SafeRead, not XTRAP + kumemget: the arm64 kernel has no fault recovery yet, and the heap's chunk may
+		// already be gone (a thread's own heap whose chunk closed with its handles: a translation fault = a kernel fault)
 		TUint32 w[2] = {0, 0};
-		XTRAP(r, XT_DEFAULT, kumemget32(w, (const TAny*)(KSop64AliasBase + (TUint32)(TLinAddr)pA + 8), sizeof(w)));
+		r = Kern::SafeRead((const TAny*)(KSop64AliasBase + (TUint32)(TLinAddr)pA + 8), w, sizeof(w)) ? KErrBadDescriptor : KErrNone;
 		c = (TInt)w[0];
 		h = w[1] ? (TInt*)(KSop64AliasBase + w[1]) : NULL;
 		}
@@ -1255,7 +1257,10 @@ void DThread::CloseCreatedHeap()
 		return;
 
 	TInt handle[RAllocator::EMaxHandles];
-	XTRAP(r, XT_DEFAULT, kumemget32(handle, h, c*sizeof(TInt)));
+	if (iOwningProcess->iAttributes & DProcess::ESop64)
+		r = (c && Kern::SafeRead(h, handle, c*sizeof(TInt))) ? KErrBadDescriptor : KErrNone;	// (as above)
+	else
+		XTRAP(r, XT_DEFAULT, kumemget32(handle, h, c*sizeof(TInt)));
 	__KTRACE_OPT(KTHREAD,Kern::Printf("RUserAllocator::SvClose() r=%d h=%08x",r,h));
 	if (r!=KErrNone)
 		return;
