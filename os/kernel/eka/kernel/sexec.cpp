@@ -1736,6 +1736,14 @@ TInt ExecHandler::ThreadStackInfo(DThread* aThread, TThreadStackInfo& aInfo)
 		r = KErrNone;
 		}
 	NKern::UnlockSystem();
+	if (TheCurrentThread->iOwningProcess->iAttributes & DProcess::ESop64)
+		{
+		// SoP64: a 32-bit TThreadStackInfo is 3 x 32-bit addresses (the low-4 GB view): the LP64 24 bytes overwrote
+		// the caller's frame (libc's stack probe returned into its own stack)
+		const TUint32 w[3] = { (TUint32)info.iBase, (TUint32)info.iLimit, (TUint32)info.iExpandLimit };
+		kumemput32(&aInfo, w, sizeof(w));
+		return r;
+		}
 	kumemput32(&aInfo,&info,sizeof(info));
 	return r;
 	}

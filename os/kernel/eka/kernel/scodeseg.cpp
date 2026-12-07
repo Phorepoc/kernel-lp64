@@ -1906,6 +1906,10 @@ TLinAddr ExecHandler::ExceptionDescriptor(TLinAddr aCodeAddress)
 	{
 	__KTRACE_OPT2(KEXEC,KDLL,Kern::Printf(">Exec::ExceptionDescriptor %08x", aCodeAddress));
 	TLinAddr xd = 0;
+	// SoP64: a 32-bit process names its code by the low-4 GB view; its code segments run at the 4 GB + x alias (the
+	// result is cut back to 32 bits on the way out). Unaliased, its C++ unwinder found no descriptor for any RAM code.
+	if ((TheCurrentThread->iOwningProcess->iAttributes & DProcess::ESop64) && aCodeAddress < KSop64AliasBase)
+		aCodeAddress += KSop64AliasBase;
 	Kern::AccessCode();
 	DCodeSeg* s = Kern::CodeSegFromAddress(aCodeAddress, TheCurrentThread->iOwningProcess);
 	if (s)
