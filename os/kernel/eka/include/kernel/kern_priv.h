@@ -2352,6 +2352,10 @@ private:
 // the header readers use these lengths, then widen the raw words in place to the LP64 form. A 32-bit pointer x is
 // the process's memory at 4 GB + x for the kernel (the arm64 alias, mmboot.h KUserWindowBase): high word 1.
 const TUintPtr KSop64AliasBase = (TUintPtr)1 << 32;	// arm64 mmboot.h KUserWindowBase
+// a 32-bit process's pointer x (from a 32-bit struct) as the kernel reaches it: 4 GB + x; NULL stays NULL (the exec
+// layer's rule for pointer arguments: an integer passed this way loses the alias again when cut back to 32 bits)
+inline TLinAddr Sop64Alias(TUint32 aAddr)
+	{ return aAddr ? KSop64AliasBase + aAddr : 0; }
 static const TUint8 KSop64DesLength[16]={4,8,12,8,12,0,0,0,0,0,0,0,0,0,0,0};
 inline void Sop64WidenDesHeader(TRawDesHeader& aH)
 	{

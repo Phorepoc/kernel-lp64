@@ -693,8 +693,8 @@ TInt ExecHandler::ChannelCreate(const TDesC8& aLogicalDevice, TChannelCreateInfo
 		kumemget32(&info32,&aInfo,sizeof(info32));
 		info.iVersion=info32.iVersion;
 		info.iUnit=info32.iUnit;
-		info.iPhysicalDevice=(const TDesC*)(TLinAddr)info32.iPhysicalDevice;
-		info.iInfo=(const TDesC8*)(TLinAddr)info32.iInfo;
+		info.iPhysicalDevice=(const TDesC*)Sop64Alias(info32.iPhysicalDevice);
+		info.iInfo=(const TDesC8*)Sop64Alias(info32.iInfo);
 		}
 	else
 		kumemget32(&info,&aInfo,sizeof(TChannelCreateInfo));
@@ -897,8 +897,8 @@ EXPORT_C TInt DLogicalChannel::Request(TInt aReqNo, TAny* a1, TAny* a2)
 		// PHOREPOC SoP64: a 32-bit client's {a1, a2} array holds two 4-byte pointers
 		TUint32 a32[2];
 		kumemget32(a32,a2,sizeof(a32));
-		m.iArg[1]=(TAny*)(TLinAddr)a32[0];
-		m.iArg[2]=(TAny*)(TLinAddr)a32[1];
+		m.iArg[1]=(TAny*)Sop64Alias(a32[0]);
+		m.iArg[2]=(TAny*)Sop64Alias(a32[1]);
 		}
 	else if (aReqNo<0)
 		{

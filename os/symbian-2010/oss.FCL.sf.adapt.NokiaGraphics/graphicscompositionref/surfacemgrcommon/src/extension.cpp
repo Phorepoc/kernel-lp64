@@ -401,8 +401,8 @@ static void GetDeviceParam(RSurfaceManagerDriver::TDeviceParam& aParam, const RS
 		{
 		TUint32 p32[2];
 		kumemget(p32, aUser, sizeof(p32));
-		aParam.iBuffer = (TAny*)(TLinAddr)p32[0];
-		aParam.iSurfaceId = (TAny*)(TLinAddr)p32[1];
+		aParam.iBuffer = (TAny*)Sop64Alias(p32[0]);
+		aParam.iSurfaceId = (TAny*)Sop64Alias(p32[1]);
 		}
 	else
 		kumemget(&aParam, aUser, sizeof(RSurfaceManagerDriver::TDeviceParam));
@@ -415,7 +415,7 @@ static void Widen32BitAttributes(RSurfaceManager::TSurfaceCreationAttributes& aA
 	const TUint8* p = (const TUint8*)&aAttribs.iSurfaceHints;	// the 32-bit fields from here on: hints, count, mappable
 	TUint32 f[3];
 	memcpy(f, p, sizeof(f));
-	aAttribs.iSurfaceHints = (RSurfaceManager::THintPair*)(TLinAddr)f[0];
+	aAttribs.iSurfaceHints = (RSurfaceManager::THintPair*)Sop64Alias(f[0]);
 	aAttribs.iHintCount = (TInt)f[1];
 	aAttribs.iMappable = (TBool)f[2];
 	}

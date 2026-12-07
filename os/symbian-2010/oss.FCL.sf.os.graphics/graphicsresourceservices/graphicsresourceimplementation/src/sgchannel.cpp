@@ -54,7 +54,7 @@ TInt DSgChannel::Request(TInt aFunction, TAny* a1, TAny* a2)
 			TUint32 a32[3];
 			kumemget32(a32, a1, sizeof(a32));
 			args.iAttributes = a32[0];
-			args.iMetaData = (const TDesC8*)(TLinAddr)a32[1];
+			args.iMetaData = (const TDesC8*)Sop64Alias(a32[1]);
 			args.iDataSize = (TInt)a32[2];
 			}
 		else

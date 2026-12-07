@@ -161,6 +161,12 @@ TInt DSurfaceManagerChannel::Request(TInt aReqNo, TAny* a1, TAny* a2)
 TInt DSurfaceManagerChannel::DoControl(TInt aFunction, TAny* a1, TAny* a2)
 	{
 	TRACE(Kern::Printf(">DSurfaceManagerChannel::DoControl fn=%d process = %u\n",aFunction, iOwner);)
+	static TInt sop64In;	// PHOREPOC SoP64: which control a 32-bit client enters, with what (bounded: 60 per boot)
+	if (sop64In < 60 && (Kern::CurrentProcess().iAttributes & DProcess::ESop64))
+		{
+		++sop64In;
+		Kern::Printf("[surf32] enter control %d a1 %lx a2 %lx", aFunction, (TUint64)(TLinAddr)a1, (TUint64)(TLinAddr)a2);
+		}
 
 	TInt r;
 	switch(aFunction)
