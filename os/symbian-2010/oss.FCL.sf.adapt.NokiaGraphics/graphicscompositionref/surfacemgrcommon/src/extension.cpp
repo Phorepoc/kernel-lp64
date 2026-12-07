@@ -384,6 +384,39 @@ otherwise one of the other system wide error codes.
 @see RSurfaceManager::TSurfaceCreationAttributes
 @internalTechnology
 */
+// PHOREPOC SoP64: a 32-bit client (a 32-bit ARM process on the LP64 kernel) passes the 32-bit layouts of the structs
+// that hold pointers: TDeviceParam = two 4-byte pointers; TSurfaceCreationAttributes = 4-byte iSurfaceHints, so
+// iHintCount and iMappable sit 4 bytes earlier (52 bytes in all, not 56)
+static TBool ClientIs32Bit()
+	{
+	return !!(Kern::CurrentProcess().iAttributes & DProcess::ESop64);
+	}
+
+static void GetDeviceParam(RSurfaceManagerDriver::TDeviceParam& aParam, const RSurfaceManagerDriver::TDeviceParam* aUser)
+	{
+	if (ClientIs32Bit())
+		{
+		TUint32 p32[2];
+		kumemget(p32, aUser, sizeof(p32));
+		aParam.iBuffer = (TAny*)(TLinAddr)p32[0];
+		aParam.iSurfaceId = (TAny*)(TLinAddr)p32[1];
+		}
+	else
+		kumemget(&aParam, aUser, sizeof(RSurfaceManagerDriver::TDeviceParam));
+	}
+
+static void Widen32BitAttributes(RSurfaceManager::TSurfaceCreationAttributes& aAttribs)
+	{
+	if (!ClientIs32Bit())
+		return;
+	const TUint8* p = (const TUint8*)&aAttribs.iSurfaceHints;	// the 32-bit fields from here on: hints, count, mappable
+	TUint32 f[3];
+	memcpy(f, p, sizeof(f));
+	aAttribs.iSurfaceHints = (RSurfaceManager::THintPair*)(TLinAddr)f[0];
+	aAttribs.iHintCount = (TInt)f[1];
+	aAttribs.iMappable = (TBool)f[2];
+	}
+
 TInt DSurfaceManager::CreateSurface(RSurfaceManagerDriver::TDeviceParam* aParam, TInt aChunkHandle)
 	{
 	RSurfaceManager::TSurfaceCreationAttributesBuf buf;
@@ -391,8 +424,9 @@ TInt DSurfaceManager::CreateSurface(RSurfaceManagerDriver::TDeviceParam* aParam,
 
 	//Get the input parameters
 	RSurfaceManagerDriver::TDeviceParam param;
-	kumemget(&param, aParam, sizeof(RSurfaceManagerDriver::TDeviceParam));
+	GetDeviceParam(param, aParam);
 	Kern::KUDesGet(buf, *(reinterpret_cast<const TDesC8*>(param.iBuffer)));
+	Widen32BitAttributes(attribs);
 	if( (attribs.iHintCount > KMaxHintsPerSurface) || (attribs.iHintCount<0) )
 		{
 		return KErrArgument;
@@ -1373,7 +1407,7 @@ TInt DSurfaceManager::SynchronizeCache(RSurfaceManagerDriver::TDeviceParam* aPar
 	{
 	//Parse the parameters
 	RSurfaceManagerDriver::TDeviceParam param;
-	kumemget(&param, aParam, sizeof(RSurfaceManagerDriver::TDeviceParam));
+	GetDeviceParam(param, aParam);
 	TSurfaceId sid;
 	kumemget(&sid, param.iSurfaceId, sizeof(TSurfaceId));
 	TInt buffer = (TInt)(TLinAddr)param.iBuffer;	// LP64
@@ -1673,7 +1707,7 @@ TInt DSurfaceManager::GetBufferOffset(RSurfaceManagerDriver::TDeviceParam* aPara
 	{
 	//Get the input parameters
 	RSurfaceManagerDriver::TDeviceParam param;
-	kumemget(&param, aParam, sizeof(RSurfaceManagerDriver::TDeviceParam));
+	GetDeviceParam(param, aParam);
 	TSurfaceId sid;
 	//fetch surface id from user memory
 	kumemget(&sid, param.iSurfaceId, sizeof(TSurfaceId));

@@ -685,7 +685,19 @@ TInt ExecHandler::ChannelCreate(const TDesC8& aLogicalDevice, TChannelCreateInfo
 	TKName pddName;
 	Kern::KUDesGet(lddName,aLogicalDevice);
 	TChannelCreateInfo info;
-	kumemget32(&info,&aInfo,sizeof(TChannelCreateInfo));
+	if (TheCurrentThread->iOwningProcess->iAttributes & DProcess::ESop64)
+		{
+		// PHOREPOC SoP64: a 32-bit process passes the 32-bit layout (two 4-byte pointers, 16 bytes in all); read as the
+		// 64-bit one it fused both pointers into iPhysicalDevice and took iInfo from past the caller's struct
+		struct { TVersion iVersion; TInt iUnit; TUint32 iPhysicalDevice; TUint32 iInfo; } info32;
+		kumemget32(&info32,&aInfo,sizeof(info32));
+		info.iVersion=info32.iVersion;
+		info.iUnit=info32.iUnit;
+		info.iPhysicalDevice=(const TDesC*)(TLinAddr)info32.iPhysicalDevice;
+		info.iInfo=(const TDesC8*)(TLinAddr)info32.iInfo;
+		}
+	else
+		kumemget32(&info,&aInfo,sizeof(TChannelCreateInfo));
 	if (info.iPhysicalDevice)
 		{
 		Kern::KUDesGet(pddName,*info.iPhysicalDevice);
