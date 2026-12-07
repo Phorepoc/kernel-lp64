@@ -889,7 +889,15 @@ EXPORT_C TInt DLogicalChannel::Request(TInt aReqNo, TAny* a1, TAny* a2)
 	TThreadMessage& m=Kern::Message();
 	m.iValue=aReqNo;
 	m.iArg[0]=a1;
-	if (aReqNo<0)
+	if (aReqNo<0 && (TheCurrentThread->iOwningProcess->iAttributes & DProcess::ESop64))
+		{
+		// PHOREPOC SoP64: a 32-bit client's {a1, a2} array holds two 4-byte pointers
+		TUint32 a32[2];
+		kumemget32(a32,a2,sizeof(a32));
+		m.iArg[1]=(TAny*)(TLinAddr)a32[0];
+		m.iArg[2]=(TAny*)(TLinAddr)a32[1];
+		}
+	else if (aReqNo<0)
 		{
 		kumemget32(&m.iArg[1],a2,2*sizeof(TAny*));
 		}
