@@ -745,6 +745,9 @@ TInt ExecHandler::ChannelCreate(const TDesC8& aLogicalDevice, TChannelCreateInfo
         }
 	NKern::ThreadLeaveCS();
 	__KTRACE_OPT(KDEVICE,Kern::Printf("Exec::ChannelCreate ret %d",r));
+	if (r<KErrNone && (TheCurrentThread->iOwningProcess->iAttributes & DProcess::ESop64))	// PHOREPOC SoP64 (rare)
+		Kern::Printf("[ch32] ChannelCreate %S v%d.%d.%d unit %d -> %d",&lddName,info.iVersion.iMajor,info.iVersion.iMinor,
+			info.iVersion.iBuild,info.iUnit,r);
 	return r;
 	}
 

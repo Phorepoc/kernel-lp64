@@ -115,8 +115,12 @@ TInt DSurfaceManagerChannel::DoCreate(TInt /*aUnit*/, const TDesC8* /*aInfo*/, c
 	{
 	// Check version
 	if (!Kern::QueryVersionSupported(RSurfaceManagerDriver::VersionRequired(),aVer))
+		{
+		if (Kern::CurrentProcess().iAttributes & DProcess::ESop64)	// PHOREPOC SoP64
+			Kern::Printf("[surf32] DoCreate: version %d.%d.%d refused", aVer.iMajor, aVer.iMinor, aVer.iBuild);
 		return KErrNotSupported;
-	
+		}
+
 	iOwner = &Kern::CurrentProcess();
 	TInt ret = Manager.AddConnection(iOwner);
 	if (ret != KErrNone)
@@ -211,6 +215,12 @@ TInt DSurfaceManagerChannel::DoControl(TInt aFunction, TAny* a1, TAny* a2)
 			break;
 		}
 	TRACE(Kern::Printf("<SurfaceManagerChannel::DoControl result=%d\n",r);)
+	static TInt sop64Ctl;	// PHOREPOC SoP64: a 32-bit client's controls (bounded: the first 60 per boot)
+	if (sop64Ctl < 60 && (Kern::CurrentProcess().iAttributes & DProcess::ESop64))
+		{
+		++sop64Ctl;
+		Kern::Printf("[surf32] control %d -> %d", aFunction, r);
+		}
 	return r;
 	}
 

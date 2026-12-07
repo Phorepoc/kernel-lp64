@@ -21,6 +21,8 @@
 #include <graphics/surfacemanager.h>
 #include "surfacemanager_dev.h"
 
+static void Widen32BitAttributes(RSurfaceManager::TSurfaceCreationAttributes& aAttribs);	// PHOREPOC SoP64 (below)
+
 /**
 Convert the surface Id to an index of the array 
 based on the least significant 4 bits of the first word of the ID
@@ -107,6 +109,7 @@ TInt DSurfaceManager::CreateSurface(const TDesC8* aParams, TSurfaceId* aId)
 	RSurfaceManager::TSurfaceCreationAttributes& attribs = buf();
 	
 	Kern::KUDesGet(buf, *aParams);		//fetch input parameters
+	Widen32BitAttributes(attribs);		// PHOREPOC SoP64: RSurfaceManager::CreateSurface's own path (EControlCreateSurface)
 	if( (attribs.iHintCount > KMaxHintsPerSurface) || (attribs.iHintCount<0) )
 		{
 		return KErrArgument;
