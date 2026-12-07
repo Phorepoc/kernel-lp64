@@ -1218,6 +1218,26 @@ void TLocalThreadData::Close()
 	}
 #endif
 
+// PHOREPOC SoP64: copy user memory only when every page translates for a kernel read (AT S1E1R; PAR_EL1 bit 0 =
+// fault) -- the arm64 kernel has no fault recovery, so a read of a gone chunk must not be tried. Nonzero = unreadable.
+static TInt Sop64ProbedRead(const TAny* aSrc, TAny* aDest, TInt aSize)
+	{
+	const TLinAddr s = (TLinAddr)aSrc;
+	for (TLinAddr p = s & ~(TLinAddr)0xFFF; p < s + (TLinAddr)aSize; p += 0x1000)
+		{
+#ifdef __aarch64__
+		TUint64 par;
+		__asm__ __volatile__("at s1e1r, %1; isb; mrs %0, par_el1" : "=r"(par) : "r"(p));
+		if (par & 1)
+			return KErrBadDescriptor;
+#else
+		(void)p;
+#endif
+		}
+	memcpy(aDest, aSrc, aSize);
+	return KErrNone;
+	}
+
 void DThread::CloseCreatedHeap()
 	{
 	__KTRACE_OPT(KTHREAD,Kern::Printf("DThread::CloseCreatedHeap() %O",this));
@@ -1241,10 +1261,10 @@ void DThread::CloseCreatedHeap()
 		{
 		// PHOREPOC SoP64: a 32-bit thread's heap is a 32-bit RAllocator in user memory (vptr, iAccessCount, iHandleCount
 		// @8, iHandles @12), reached through the 4 GB + x alias; GetHandleList would read it with the LP64 layout
-		// Kern::SafeRead, not XTRAP + kumemget: the arm64 kernel has no fault recovery yet, and the heap's chunk may
+		// a translation-probed read, not XTRAP + kumemget or Kern::SafeRead: the arm64 kernel has no fault recovery yet, and the heap's chunk may
 		// already be gone (a thread's own heap whose chunk closed with its handles: a translation fault = a kernel fault)
 		TUint32 w[2] = {0, 0};
-		r = Kern::SafeRead((const TAny*)(KSop64AliasBase + (TUint32)(TLinAddr)pA + 8), w, sizeof(w)) ? KErrBadDescriptor : KErrNone;
+		r = Sop64ProbedRead((const TAny*)(KSop64AliasBase + (TUint32)(TLinAddr)pA + 8), w, sizeof(w)) ? KErrBadDescriptor : KErrNone;
 		c = (TInt)w[0];
 		h = w[1] ? (TInt*)(KSop64AliasBase + w[1]) : NULL;
 		}
@@ -1258,7 +1278,7 @@ void DThread::CloseCreatedHeap()
 
 	TInt handle[RAllocator::EMaxHandles];
 	if (iOwningProcess->iAttributes & DProcess::ESop64)
-		r = (c && Kern::SafeRead(h, handle, c*sizeof(TInt))) ? KErrBadDescriptor : KErrNone;	// (as above)
+		r = (c && Sop64ProbedRead(h, handle, c*sizeof(TInt))) ? KErrBadDescriptor : KErrNone;	// (as above)
 	else
 		XTRAP(r, XT_DEFAULT, kumemget32(handle, h, c*sizeof(TInt)));
 	__KTRACE_OPT(KTHREAD,Kern::Printf("RUserAllocator::SvClose() r=%d h=%08x",r,h));
