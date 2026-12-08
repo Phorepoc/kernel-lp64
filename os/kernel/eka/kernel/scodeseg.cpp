@@ -766,6 +766,10 @@ TInt DCodeSeg::Loaded(TCodeSegCreateInfo& aInfo)
 	iAttr |= aInfo.iAttr & ECodeSegAttSMPSafe;
 	iEntryPtVeneer = aInfo.iEntryPtVeneer;		// final value provided by loader
 	FinaliseRecursiveFlags();
+	// PHOREPOC SoP64: a 32-bit module's address range as it loads -- a live map for the 32-bit diagnostics (leave and
+	// panic lines print code addresses), also while the process still runs. One line per code segment.
+	if (iAttr & KCodeSegAttSop64)
+		Kern::Printf("[sop64map] %08x %06x %S", (TUint)iRunAddress, (TUint)iSize, &iRootName);
 	return KErrNone;
 	}
 
