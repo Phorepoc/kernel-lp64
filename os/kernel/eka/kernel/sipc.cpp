@@ -81,6 +81,35 @@ inline RMessageU2::RMessageU2(const RMessageK& a)
 #endif //KIPC
 	}
 
+// PHOREPOC SoP64: a 32-bit (AArch32) server's RMessage2 is 32 bytes -- 4-byte arguments and session pointer. The
+// LP64 RMessageU2 (56 bytes) written into it overran CServer2::iMessage onto the next members (iSessionQ: the
+// first connect then faulted in TDblQueBase::DoAddLast). Writes the message in the layout of the current thread,
+// the receiving one (the receive callback and MessageConstructFromPtr run in it). Returns what the write returns.
+struct RMessageU2Sop64
+	{
+	TInt32 iHandle;
+	TInt32 iFunction;
+	TInt32 iArgs[KMaxMessageArguments];
+	TUint32 iSpare1;
+	TUint32 iSessionPtr;
+	};
+__ASSERT_COMPILE(sizeof(RMessageU2Sop64) == 32);
+
+static inline TBool CurrentIsSop64()
+	{
+	return !!(TheCurrentThread->iOwningProcess->iAttributes & DProcess::ESop64);
+	}
+
+static inline void ToSop64(const RMessageU2& a, RMessageU2Sop64& b)
+	{
+	b.iHandle = a.iHandle;
+	b.iFunction = a.iFunction;
+	for (TInt i = 0; i < KMaxMessageArguments; ++i)
+		b.iArgs[i] = (TInt32)a.iArgs[i];
+	b.iSpare1 = a.iSpare1;
+	b.iSessionPtr = (TUint32)(TUintPtr)a.iSessionPtr;
+	}
+
 TServerMessage::TServerMessage() :
 	TClientRequest(CallbackFunc)
 	{
@@ -94,7 +123,14 @@ void TServerMessage::CallbackFunc(TAny* aData, TUserModeCallbackReason aReason)
 	if (aReason == EUserModeCallbackRun && req->iResult == KErrNone)
 		{
 		RMessageU2 userData(*req->iMessageData);
-		K::USafeWrite(req->iMessagePtr, &userData, sizeof(userData));
+		if (CurrentIsSop64())		// PHOREPOC SoP64: the 32-bit layout
+			{
+			RMessageU2Sop64 u32;
+			ToSop64(userData, u32);
+			K::USafeWrite(req->iMessagePtr, &u32, sizeof(u32));
+			}
+		else
+			K::USafeWrite(req->iMessagePtr, &userData, sizeof(userData));
 		}
 	TClientRequest::CallbackFunc(aData, aReason);
 	}
@@ -1916,7 +1952,14 @@ void ExecHandler::MessageConstructFromPtr(RMessageK* aMsgK, TAny* aMsgU)
 	__KTRACE_OPT(KEXEC,Kern::Printf("Exec::MessageConstructFromPtr"));
 	RMessageU2 umsg(*aMsgK);
 	NKern::UnlockSystem();
-	kumemput32(aMsgU, &umsg, sizeof(umsg));
+	if (CurrentIsSop64())		// PHOREPOC SoP64: the 32-bit layout
+		{
+		RMessageU2Sop64 u32;
+		ToSop64(umsg, u32);
+		kumemput32(aMsgU, &u32, sizeof(u32));
+		}
+	else
+		kumemput32(aMsgU, &umsg, sizeof(umsg));
 	}
 #endif
 
