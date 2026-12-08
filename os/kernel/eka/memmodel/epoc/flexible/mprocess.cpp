@@ -686,6 +686,9 @@ TInt DMemModelProcess::MapCodeSeg(DCodeSeg* aSeg)
 	}
 
 
+// SoP64: the translator drops its translation of an unmapped code segment (a later DLL can reuse the addresses)
+extern "C" void Sop64XlateCodeUnmapped(DProcess* aProcess, TUint32 aRunAddress, TUint32 aSize) __attribute__((weak));
+
 void DMemModelProcess::UnmapCodeSeg(DCodeSeg* aSeg)
 	{
 	__ASSERT_CRITICAL;	// Must be in critical section so can't leak os asid references.
@@ -694,6 +697,8 @@ void DMemModelProcess::UnmapCodeSeg(DCodeSeg* aSeg)
 	__KTRACE_OPT(KDLL,Kern::Printf("Process %O UnmapCodeSeg %C", this, aSeg));
 	if (seg.iAttr&ECodeSegAttKernel)
 		return;	// no extra mappings needed for kernel code
+	if ((iAttributes & ESop64) && Sop64XlateCodeUnmapped)
+		Sop64XlateCodeUnmapped(this, (TUint32)seg.iRunAddress, (TUint32)seg.iSize);
 
 	// Attempt to open a reference on the os asid it is required so
 	// UnmapUserRamCode() and DecommitDllData() can use iOsAsid safely.
