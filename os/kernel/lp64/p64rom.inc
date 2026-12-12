@@ -253,7 +253,9 @@ static TLinAddr BuildRomFiles(TRomHeader& rh, TRomRootDirectoryList& aRoot)
 			d.iCodeAddress = RomVa(exp); d.iCodeSize = d.iTextSize = sizeof(TLinAddr);
 			d.iExportDir = RomVa(exp); d.iExportDirCount = 1;
 			d.iFlags = KRomImageFlagDevice | 0x20u | 0x1u;		// | Eka2 entry | KImageDll (rombuild.py)
-			d.iS.iCaps[0] = KP64RomAllCaps; d.iS.iCaps[1] = 0;
+			// a built-in device keeps every bit: with only the defined ones, x64 ewsrv could not load surfacemanagerdriver.ldd
+			// (loader -46 -> WSERV-INTERNAL 112, no render stage); kernel-side code is not an ECom plug-in, 3bae369 still holds for DLLs
+			d.iS.iCaps[0] = 0xFFFFFFFFu; d.iS.iCaps[1] = 0xFFFFFFFFu;
 			d.iHardwareVariant = 0x01000000u;
 			d.iModuleVersion = 0x000A0000u;
 			n.iAddr = RomVa(&d);
