@@ -55,6 +55,8 @@ int P64Parse(const p64_u8* aImage, p64_u32 aLength, SP64Info& aInfo)
 	aInfo.iTextSize = Rd32(h + 0x60); aInfo.iCodeOffset = Rd32(h + 0x64); aInfo.iDataOffset = Rd32(h + 0x68);
 	aInfo.iImportOffset = Rd32(h + 0x6C);
 	aInfo.iCodeRelocOffset = Rd32(h + 0x70); aInfo.iDataRelocOffset = Rd32(h + 0x74);
+	aInfo.iCaps[0] = aInfo.iCodeOffset >= 0x90 ? Rd32(h + 0x88) : 0;
+	aInfo.iCaps[1] = aInfo.iCodeOffset >= 0x90 ? Rd32(h + 0x8C) : 0;
 	// header V's iExceptionDescriptor (+0x90: 0x80 + SSecurityInfo), valid with bit 0 (f32image.h)
 	aInfo.iExceptionDescriptor = aInfo.iCodeOffset >= 0x94 ? Rd32(h + 0x90) : 0;
 	if (!(aInfo.iExceptionDescriptor & 1) || aInfo.iExceptionDescriptor == 0xffffffffu) aInfo.iExceptionDescriptor = 0;

@@ -47,6 +47,7 @@ struct SP64Info
 	p64_u32 iCodeRelocOffset, iDataRelocOffset;
 	p64_u32 iHeapMin, iHeapMax, iStackSize;
 	p64_u32 iImportBlocks;			// DLLs imported from
+	p64_u32 iCaps[2];				// header V's SSecurityInfo.iCaps (+0x88): the mmp's CAPABILITY (p64image.py), 0 = none given
 	p64_u32 iExceptionDescriptor;	// E32ImageHeaderV's: code offset | 1 of the image's {eh_frame_hdr, end,
 									// code start, code end} (p64image.py), 0 = none; UserSvr::ExceptionDescriptor -> pheeh
 	};

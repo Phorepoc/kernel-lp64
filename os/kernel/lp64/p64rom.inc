@@ -328,7 +328,12 @@ static TLinAddr BuildRomFiles(TRomHeader& rh, TRomRootDirectoryList& aRoot)
 			h.iPriority = EPriorityForeground;
 			}
 		h.iS.iSecureId = hi.iUid3;
-		h.iS.iCaps[0] = KP64RomAllCaps; h.iS.iCaps[1] = 0;
+		// rombuild's rule (pdk tools/rombuild.py _header_caps): an EXE runs with its own header capabilities (its mmp's,
+		// p64image.py), one that names none keeps all; a DLL has all (a process loads only DLLs with at least its own, and
+		// ECom lists a plug-in only to a client whose capabilities are within the plug-in's -- every ROM process having
+		// all of them left no installed plug-in usable by a ROM app)
+		const TBool exeCaps = hi.iUid1 == 0x1000007Au && (hi.iCaps[0] || hi.iCaps[1]);
+		h.iS.iCaps[0] = exeCaps ? (hi.iCaps[0] & KP64RomAllCaps) : KP64RomAllCaps; h.iS.iCaps[1] = 0;
 		h.iHardwareVariant = 0x01000000u;
 		h.iModuleVersion = 0x000A0000u;
 		n.iAddr = RomVa(&h);
