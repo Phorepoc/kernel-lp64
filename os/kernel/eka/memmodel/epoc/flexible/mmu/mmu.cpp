@@ -301,7 +301,8 @@ void Mmu::Init1Common()
 	iTempPteCacheMaintenance = BlankPte((TMemoryAttributes)(CacheMaintenance::TemporaryMapping()|EMemoryAttributeDefaultShareable),pteType);
 	
 	// other
-	PP::MaxUserThreadStack=0x100000;		// 1Mb - STDLIB asks for 64K for PosixServer!!!!
+	PP::MaxUserThreadStack=0x200000;		// 2Mb (LP64: ExecHandler::ThreadCreate doubles every requested user stack for 64-bit
+										// frames, so the 32-bit ceiling of 1 MB doubles too; NetSurf's 1 MB engine thread was KErrTooBig)
 	PP::UserThreadStackGuard=0x2000;		// 8K
 	PP::MaxStackSpacePerProcess=0x200000;	// 2Mb
 	K::SupervisorThreadStackSize=0x1000;	// 4K
