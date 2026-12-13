@@ -2024,6 +2024,40 @@ TInt ExecHandler::ReleaseDllLock()
 	}
 
 // Accept a DLibrary just after a load and extract a list of entry points
+// PHOREPOC SoP64: a 32-bit process's DLLs are RAM-loaded with their full import lists, but on the phone they are XIP ROM
+// images whose dependency tables rombuild has pruned to the DLLs WITH static data (r_rom.cpp ProcessDependencies:
+// FindMarked(MARK_KEEP|MARK_EXE, MARK_KEEP), MARK_KEEP = KRomImageFlagData). A DLL without .data/.bss has nothing for its
+// entry point to set up, so its entry is dropped from a 32-bit process's call list the same way: Soundwave (a Qt Quick app)
+// listed 259 > the 32-bit KMaxLibraryEntryPoints 256 and died KERN-EXEC 39. Called with the code segment lock held.
+static TInt Sop64PruneCallList(SDblQue& aQ, TInt aN)
+	{
+	if (!(TheCurrentThread->iOwningProcess->iAttributes & DProcess::ESop64))
+		return aN;
+	// serialised by the code segment lock; too large for a supervisor stack, and a function-local static object would need
+	// the C++ guard functions the kernel does not link: a static buffer, the object placed in it per call
+	static TUint64 infoBuf[(sizeof(TCodeSegCreateInfo)+7)/8];
+	TCodeSegCreateInfo& info=*new(infoBuf) TCodeSegCreateInfo;
+	SDblQueLink* anchor=&aQ.iA;
+	SDblQueLink* pL=aQ.First();
+	while (pL!=anchor)
+		{
+		SDblQueLink* next=pL->iNext;
+		DCodeSeg* pS=_LOFF(pL, DCodeSeg, iTempLink);
+		if (pS->iUids.iUid[0].iUid==KDynamicLibraryUidValue)
+			{
+			pS->Info(info);
+			if (info.iDataSize+info.iBssSize==0)
+				{
+				pL->Deque();
+				pL->iNext=NULL;
+				--aN;
+				}
+			}
+		pL=next;
+		}
+	return aN;
+	}
+
 TInt ExecHandler::LibraryAttach(TInt aHandle, TInt& aNumEps, TLinAddr* aEpList)
 	{
 	__KTRACE_OPT2(KEXEC,KDLL,Kern::Printf(">Exec::LibraryAttach"));
@@ -2050,7 +2084,7 @@ TInt ExecHandler::LibraryAttach(TInt aHandle, TInt& aNumEps, TLinAddr* aEpList)
 	if (pL->iState!=DLibrary::EAttached)	// already loaded or no entry points required
 		{
 		SDblQue cs_list;
-		numEps=p.CallList(cs_list, pS, DProcess::ETraverseFlagRestrict);
+		numEps=Sop64PruneCallList(cs_list, p.CallList(cs_list, pS, DProcess::ETraverseFlagRestrict));
 		if (numEps>maxEps)
 			r=ETooManyEntryPoints;
 		else if (numEps>0)
@@ -2119,7 +2153,7 @@ TInt ExecHandler::StaticCallList(TInt& aNumEps, TLinAddr* aEpList)
 	DCodeSeg* pS=p.iCodeSeg;
 	SDblQue cs_list;
 	DCodeSeg::UnmarkAll(DCodeSeg::EMarkListDeps|DCodeSeg::EMarkUnListDeps);
-	numEps=pS->ListDeps(&cs_list, DCodeSeg::EMarkListDeps);
+	numEps=Sop64PruneCallList(cs_list, pS->ListDeps(&cs_list, DCodeSeg::EMarkListDeps));
 	TInt r=KErrNone;
 	if (numEps>maxEps)
 		r=ETooManyEntryPoints;
@@ -2165,7 +2199,7 @@ TInt ExecHandler::LibraryDetach(TInt& aNumEps, TLinAddr* aEpList)
 		DLibrary* pL=_LOFF(t.iClosingLibs.First(), DLibrary, iThreadLink);
 		DCodeSeg* pS=pL->iCodeSeg;
 		SDblQue cs_list;
-		numEps=p.CallList(cs_list, pS, DProcess::ETraverseFlagRestrict);
+		numEps=Sop64PruneCallList(cs_list, p.CallList(cs_list, pS, DProcess::ETraverseFlagRestrict));
 		if (numEps>maxEps)
 			r=ETooManyEntryPoints;
 		else if (numEps>0)
