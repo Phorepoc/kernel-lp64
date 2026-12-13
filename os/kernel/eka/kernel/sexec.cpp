@@ -2883,9 +2883,17 @@ TBool ExecHandler::UserThreadExiting(TInt aReason)
 
 #include <kernel/cache.h>
 
+// PHOREPOC SoP64: a 32-bit process that wrote code (a launcher unpacking its program, a JIT) says so with IMB_Range;
+// the translations over the range are stale -- queued like an unmapped code segment, they are dropped at the next
+// lookup and made again from the new text (Mau Mau: the launcher relocates its unpacked code after the first jump)
+extern "C" void Sop64XlateCodeUnmapped(DProcess* aProcess, TUint32 aRunAddress, TUint32 aSize) __attribute__((weak));
+
 void ExecHandler::IMBRange(TAny* aStart, TUint aSize)
 	{
 	UNLOCK_USER_MEMORY();
 	Cache::IMB_Range((TLinAddr)aStart,aSize);
 	LOCK_USER_MEMORY();
+	DProcess* p = TheCurrentThread->iOwningProcess;
+	if ((p->iAttributes & DProcess::ESop64) && Sop64XlateCodeUnmapped && aSize)
+		Sop64XlateCodeUnmapped(p, (TUint32)(TLinAddr)aStart, (TUint32)aSize);
 	}
