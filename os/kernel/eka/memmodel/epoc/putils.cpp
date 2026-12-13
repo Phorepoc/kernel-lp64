@@ -404,6 +404,12 @@ TLinAddr ExecHandler::RomHeaderAddress()
 
 TLinAddr ExecHandler::RomRootDirectoryAddress()
 	{
+	// PHOREPOC SoP64: a 32-bit process has no code in this (64-bit) ROM. Its C++ unwinder (drtaeabi) treats an address
+	// above RomHeaderAddress()+[+0xf4] and below this root as ROM and walks the ROM's exception search table in the
+	// 32-bit TRomHeader layout -- garbage pointers here, a data abort on the first leave/throw (Angry Birds 1.6.3).
+	// The header address itself as the root makes that range empty; the header stays readable for the +0xf4 load.
+	if (TheCurrentThread->iOwningProcess->iAttributes & DProcess::ESop64)
+		return ::RomHeaderAddress;
 	return PP::RomRootDirAddress;
 	}
 
