@@ -2603,6 +2603,14 @@ TInt K::KernelHal(TInt aFunction, TAny* a1, TAny* a2)
 			info.iMaxFreeRamInBytes=K::MaxFreeRam;
 			NKern::LockSystem();
 			info.iFreeRamInBytes=Kern::FreeRamInBytes();
+			if (TheCurrentThread->iOwningProcess->iAttributes & DProcess::ESop64)
+				{	// PHOREPOC SoP64: a 32-bit app sees a phone of its era (512 MB RAM, at most 200 MB free). Engines size their
+				// heaps from these: Marmalade (NFS Shift) took a game heap from ~1 GB free, past its 256 MB heap max -> "Memory is full"
+				const TInt KSop64TotalRam = 512 << 20, KSop64MaxFreeRam = 200 << 20;
+				if (info.iTotalRamInBytes > KSop64TotalRam) info.iTotalRamInBytes = KSop64TotalRam;
+				if (info.iFreeRamInBytes > KSop64MaxFreeRam) info.iFreeRamInBytes = KSop64MaxFreeRam;
+				if (info.iMaxFreeRamInBytes > KSop64TotalRam) info.iMaxFreeRamInBytes = KSop64TotalRam;
+				}
 			info.iInternalDiskRamInBytes=TheSuperPage().iRamDriveSize;
 			NKern::UnlockSystem();
 			info.iRomIsReprogrammable=ETrue;
