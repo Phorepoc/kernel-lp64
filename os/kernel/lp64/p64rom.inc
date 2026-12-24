@@ -36,7 +36,7 @@ static u32 DllDataPlace(u32 aOffset, u32 aBytes)
 // TLinAddr iAddressLin; f32 G7), each followed by its TRomDirSortInfo (subdirectories then files, case-insensitive).
 struct SRomFile { char iPath[96]; TUint32 iKind, iFlags, iOffset, iSize; };	// p64rom.py; kind 0 file, 1 exe, 2 dll
 // kind 3: a device driver LINKED INTO the kernel, as the 32-bit ROM's built-in devices (the pdk's tools/rombuild.py
-// add_builtin_device): a real TRomImageHeader -- uid1 DLL, uid2 LDD, KRomImageFlagDevice, one export -- so
+// add_builtin_device): a real TRomImageHeader -- uid1 DLL, uid2 LDD or PDD, KRomImageFlagDevice, one export -- so
 // F32's loader finds Sys\Bin\<x>.ldd in the Z: tree and ExecHandler::DeviceLoad calls export 1 (the factory), as for a
 // device in a phone ROM. The file's data = the device id; the export slot = the linked factory.
 // The board's built-in devices: Lp64BuiltinDevice(id) returns the factory linked into the kernel for a kind-3 entry
@@ -248,7 +248,12 @@ static TLinAddr BuildRomFiles(TRomHeader& rh, TRomRootDirectoryList& aRoot)
 			for (u32 i = 0; i < sizeof(TRomImageHeader); ++i) ((TUint8*)&d)[i] = 0;
 			TLinAddr* exp = (TLinAddr*)(&d + 1);
 			*exp = f;
-			d.iUid1 = 0x10000079u; d.iUid2 = (id == 4) ? 0x100039D0u : 0x100000AFu;	// KDynamicLibraryUid, KPhysical/KLogicalDeviceDriverUid
+			// the file's extension says what it is: .pdd = physical (0x100039D0), .ldd = logical (0x100000AF). The loader
+			// refuses the other kind (KErrNotSupported), as it did for ethernet.pdd and camerasc.pdd
+			u32 len = 0;
+			while (len < sizeof(rf.iPath) && rf.iPath[len]) ++len;
+			const TBool pdd = len > 4 && rf.iPath[len - 4] == '.' && (rf.iPath[len - 3] | 0x20) == 'p';
+			d.iUid1 = 0x10000079u; d.iUid2 = pdd ? 0x100039D0u : 0x100000AFu;	// KDynamicLibraryUid, KPhysical/KLogicalDeviceDriverUid
 			d.iEntryPoint = (TLinAddr)&Lp64DeviceEntry;
 			d.iCodeAddress = RomVa(exp); d.iCodeSize = d.iTextSize = sizeof(TLinAddr);
 			d.iExportDir = RomVa(exp); d.iExportDirCount = 1;
