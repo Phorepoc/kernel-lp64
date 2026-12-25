@@ -1,13 +1,17 @@
 // Copyright The Phorepoc Authors
 // SPDX-License-Identifier: EPL-2.0
-// phehv.h -- the virtual machine device "PheHv": the types a monitor program (phevmm) and the kernel share. The same on
-// every architecture; what differs is behind iArch (THvCaps) and the register ids. Fixed-size fields only, no pointers.
+// phehv.h -- the virtual machine device "PheHv": the types a monitor program (phevmm) and the kernel share, and the
+// monitor's handle to it (RPheHv, at the end). The same on every architecture; what differs is behind iArch (THvCaps) and
+// the register ids. Fixed-size fields only, no pointers. The kernel repository and core each hold this file, byte for
+// byte the same; KHvVersion changes with it and Open refuses another version.
 // Provenance: derived: new code (Phorepoc); the split of the exits follows the shape of FreeBSD's vmm (BSD-2-Clause,
 //   sys/arm64/include/vmm.h at main cf678cafceed, read for its design, nothing copied). not-read: KVM (GPL).
 #ifndef __PHEHV_H__
 #define __PHEHV_H__
 
+#include <e32cmn.h>
 const TInt KHvVersion = 1;
+_LIT(KPheHvName, "PheHv");
 const TInt KHvMaxVcpus = 8;
 
 enum THvArch { EHvArchNone = 0, EHvArchArm64 = 1, EHvArchVmx = 2, EHvArchSvm = 3 };
@@ -76,4 +80,51 @@ struct THvStats
 	TUint64 iIdles;				// waits for an interrupt
 	TUint64 iSysregs;			// trapped system registers / MSRs
 	};
+
+// one machine per channel: Open, Create once, SetReg, then one thread per vCPU that calls Run in a loop. The machine ends
+// when the last handle closes.
+struct THvMachineInfo
+	{
+	TUint64 iRamBase;			// where the guest sees its memory
+	TUint64 iRamSize;			// whole MB
+	TUint32 iVcpus;				// 1 .. THvCaps::iMaxVcpus
+	TUint32 iSpare;
+	};
+
+enum THvControl
+	{
+	EHvCtlCaps = 0,				// THvCaps* out
+	EHvCtlCreate = 1,			// THvMachineInfo* in -> a handle to the chunk that is the guest's memory
+	EHvCtlRun = 2,				// vCPU, THvExit* in and out
+	EHvCtlKick = 3,				// vCPU
+	EHvCtlSetReg = 4,			// THvRegArg* in; only while the vCPU does not run (KErrInUse)
+	EHvCtlGetReg = 5,			// THvRegArg* in and out
+	EHvCtlSetIrq = 6,			// line, level
+	EHvCtlStats = 7,			// vCPU, THvStats* out
+	EHvCtlSelfTest = 8			// the kernel's own test of the world switch -> KErrNone; details in the kernel's log
+	};
+
+struct THvRegArg { TUint32 iVcpu; TUint32 iReg; TUint64 iValue; };
+
+#ifndef __KERNEL_MODE__
+class RPheHv : public RBusLogicalChannel
+	{
+public:
+	TInt Open() { return DoCreate(KPheHvName, TVersion(KHvVersion, 0, 0), KNullUnit, NULL, NULL, EOwnerProcess); }
+	TInt Caps(THvCaps& aCaps) { return DoControl(EHvCtlCaps, &aCaps); }
+	TInt Create(const THvMachineInfo& aInfo, RChunk& aRam)
+		{
+		const TInt r = DoControl(EHvCtlCreate, (TAny*)&aInfo);
+		return r < 0 ? r : aRam.SetReturnedHandle(r);
+		}
+	TInt Run(TInt aVcpu, THvExit& aExit) { return DoControl(EHvCtlRun, (TAny*)(TIntPtr)aVcpu, &aExit); }
+	TInt Kick(TInt aVcpu) { return DoControl(EHvCtlKick, (TAny*)(TIntPtr)aVcpu); }
+	TInt SetReg(TInt aVcpu, TUint aReg, TUint64 aValue) { THvRegArg a = { (TUint32)aVcpu, aReg, aValue }; return DoControl(EHvCtlSetReg, &a); }
+	TInt GetReg(TInt aVcpu, TUint aReg, TUint64& aValue)
+		{ THvRegArg a = { (TUint32)aVcpu, aReg, 0 }; const TInt r = DoControl(EHvCtlGetReg, &a); aValue = a.iValue; return r; }
+	TInt SetIrq(TUint aLine, TBool aLevel) { return DoControl(EHvCtlSetIrq, (TAny*)(TIntPtr)aLine, (TAny*)(TIntPtr)aLevel); }
+	TInt Stats(TInt aVcpu, THvStats& aStats) { return DoControl(EHvCtlStats, (TAny*)(TIntPtr)aVcpu, &aStats); }
+	TInt SelfTest() { return DoControl(EHvCtlSelfTest); }
+	};
+#endif
 #endif

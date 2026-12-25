@@ -39,5 +39,9 @@ extern "C" {
 void HvArchCaps(THvCaps& aCaps) __attribute__((weak));
 // aRamBytes: the guest memory it will map (sizes the tables)
 DHvMachine* HvArchNewMachine(TUint64 aRamBytes, TInt& aError) __attribute__((weak));
+// the back end's own test: small guests that need no driver and no monitor program. In the caller's thread, which is in a
+// critical section; KErrNone = passed, KErrNotSupported = no virtual machines here
+TInt HvArchSelfTest() __attribute__((weak));
 }
+TInt HvInstallDevice();		// the driver (phehv_ldd.cpp): called once by the kernel's extension start
 #endif
