@@ -1,8 +1,9 @@
 // Copyright The Phorepoc Authors
 // SPDX-License-Identifier: EPL-2.0
-// phehv_ldd.cpp -- the virtual machine driver "PheHv", linked into the kernel: one machine per channel, over the
-// architecture's back end (phehv_arch.h). Every call runs in the caller's thread; Run is where a vCPU's thread lives, so
-// the scheduler, priorities, processor time and Kill work on a guest as on any thread.
+// phehv_ldd.cpp -- the virtual machine driver phehv.ldd, "PheHv": one machine per channel, over the architecture's physical
+// driver (phehv_arch.h). Both are ordinary driver files that a monitor program loads and frees; the kernel knows nothing of
+// them. Every call runs in the caller's thread; Run is where a vCPU's thread lives, so the scheduler, priorities, processor
+// time and Kill work on a guest as on any thread.
 //
 // The guest's memory is a shared chunk that belongs to the machine: committed at creation, never paged or moved, open to
 // the monitor program. What the guest may cost and who may start one is decided in the two functions below, nowhere else.
@@ -40,6 +41,7 @@ private:
 	DHvVcpu* Claim(TUint aVcpu, TInt& aError);
 	void Release(TUint aVcpu) { __atomic_store_n(&iBusy[aVcpu], 0, __ATOMIC_SEQ_CST); }
 	DHvVcpu* Vcpu(TUint aVcpu) { return __atomic_load_n(&iReady, __ATOMIC_SEQ_CST) && aVcpu < iVcpus ? iVcpu[aVcpu] : NULL; }
+	DHvArch* Arch() { return (DHvArch*)iPdd; }
 private:
 	DMutex* iMutex;					// creation, and the first Run
 	DHvMachine* iMachine;
@@ -57,18 +59,13 @@ private:
 class DHvDevice : public DLogicalDevice
 	{
 public:
-	DHvDevice() { iVersion = TVersion(KHvVersion, 0, 0); }
+	DHvDevice() { iVersion = TVersion(KHvVersion, 0, 0); iParseMask = KDeviceAllowPhysicalDevice; }
 	TInt Install() { return SetName(&KPheHvName); }
 	void GetCaps(TDes8& aDes) const { TPckgBuf<TVersion> b(iVersion); Kern::InfoCopy(aDes, b); }
 	TInt Create(DLogicalChannelBase*& aChannel) { aChannel = new DHvChannel; return aChannel ? KErrNone : KErrNoMemory; }
 	};
 
-TInt HvInstallDevice()
-	{
-	if (!&HvArchCaps) return KErrNotSupported;
-	DHvDevice* d = new DHvDevice;
-	return d ? Kern::InstallLogicalDevice(d) : KErrNoMemory;
-	}
+DECLARE_STANDARD_LDD() { return new DHvDevice; }
 
 TInt DHvChannel::DoCreate(TInt, const TDesC8*, const TVersion& aVer)
 	{
@@ -94,10 +91,8 @@ DHvChannel::~DHvChannel()
 TInt DHvChannel::Build(const THvMachineInfo& aInfo)
 	{
 	if (iTried) return KErrAlreadyExists;
-	if (!&HvArchNewMachine) return KErrNotSupported;
 	THvCaps caps;
-	HvArchCaps(caps);
-	if (caps.iArch == EHvArchNone) return caps.iWhy;
+	Arch()->Caps(caps);
 	const TUint64 size = aInfo.iRamSize, top = (TUint64)1 << caps.iPhysBits;
 	if (!size || (size & (KMB - 1)) || (aInfo.iRamBase & (2 * KMB - 1)) || size > KMaxGuestRam
 		|| aInfo.iRamBase >= top || size > top - aInfo.iRamBase
@@ -123,7 +118,7 @@ TInt DHvChannel::Build(const THvMachineInfo& aInfo)
 	TInt r = Kern::ChunkCreate(c, iChunk, iRam, attr);
 	if (r == KErrNone) r = Kern::ChunkCommit(iChunk, 0, (TInt)size);
 	if (r != KErrNone) return r;
-	iMachine = HvArchNewMachine(size, r);
+	iMachine = Arch()->NewMachine(size, r);
 	if (!iMachine) return r;
 	// the pages, 2 MB of addresses at a time
 	const TInt KStep = (TInt)(2 * KMB), KPages = KStep >> 12;
@@ -208,7 +203,7 @@ TInt DHvChannel::Request(TInt aReqNo, TAny* a1, TAny* a2)
 			{
 			THvCaps c;
 			NKern::ThreadEnterCS();
-			HvArchCaps(c);
+			Arch()->Caps(c);
 			NKern::ThreadLeaveCS();
 			kumemput(a1, &c, sizeof(c));
 			return KErrNone;
@@ -247,14 +242,6 @@ TInt DHvChannel::Request(TInt aReqNo, TAny* a1, TAny* a2)
 			v->Stats(s);
 			kumemput(a2, &s, sizeof(s));
 			return KErrNone;
-			}
-		case EHvCtlSelfTest:
-			{
-			if (!&HvArchSelfTest) return KErrNotSupported;
-			NKern::ThreadEnterCS();
-			const TInt r = HvArchSelfTest();
-			NKern::ThreadLeaveCS();
-			return r;
 			}
 		default: return KErrNotSupported;
 		}

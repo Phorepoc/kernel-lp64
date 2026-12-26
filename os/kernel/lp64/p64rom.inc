@@ -196,7 +196,7 @@ static TLinAddr BuildRomFiles(TRomHeader& rh, TRomRootDirectoryList& aRoot)
 	RomImages = (SRomImage*)RomAlloc(count * sizeof(SRomImage), 16);
 	RomRefs = (TRomImageHeader**)RomAlloc(count * sizeof(TRomImageHeader*), 16);
 	for (u32 i = 0; i < count * sizeof(SRomImage); ++i) ((TUint8*)RomImages)[i] = 0;
-	RomNodeMax = 1;
+	RomNodeMax = 4;			// the root, and Sys\Bin\ekern.exe below
 	for (TInt f = 0; f < count; ++f)
 		{ ++RomNodeMax; for (const char* c = files[f].iPath; *c; ++c) if (*c == 0x5c) ++RomNodeMax; }
 	RomNodes = (SRomNode*)RomAlloc(RomNodeMax * sizeof(SRomNode), 16);
@@ -399,6 +399,19 @@ static TLinAddr BuildRomFiles(TRomHeader& rh, TRomRootDirectoryList& aRoot)
 	rh.iTotalUserDataSize = (TInt)dllDataTotal;
 	aRoot.iNumRootDirs = 1;
 	aRoot.iRootDir[0].iHardwareVariant = 0x01000000u;
+	// the kernel's own file, as in every 2010 ROM: the loader finds the exports of "ekern.exe" through it, for a driver that is a
+	// file (.ldd, .pdd). Only where the board's primary image has an export directory; the ROM gets a copy of that, because the
+	// loader reads it in user mode, which sees the ROM but not the kernel's own image
+	const TRomEntry& pe = *(const TRomEntry*)(RomArea + (rh.iPrimaryFile - RomVa(RomArea)));
+	TRomImageHeader& ph = *(TRomImageHeader*)(RomArea + (pe.iAddressLin - RomVa(RomArea)));
+	if (ph.iExportDirCount)
+		{
+		TLinAddr* x = (TLinAddr*)RomAlloc(ph.iExportDirCount * sizeof(TLinAddr), 8);
+		for (TInt i = 0; i < ph.iExportDirCount; ++i) x[i] = ((const TLinAddr*)ph.iExportDir)[i];
+		ph.iExportDir = RomVa(x);
+		SRomNode& k = RomNodes[RomChild(RomChild(RomChild(0, "Sys", 3, ETrue), "Bin", 3, ETrue), "ekern.exe", 9, EFalse)];
+		k.iAddr = pe.iAddressLin; k.iSize = sizeof(TRomImageHeader); k.iAtt = 0x81;	// KEntryAttReadOnly | KEntryAttXIP
+		}
 	aRoot.iRootDir[0].iAddressLin = RomEmitDir(0);
 	if (!secondary) Die("romfiles: no secondary");
 	// the secondary TRomEntry: the kernel reads it through rh.iSecondaryFile; a standalone copy in the ROM

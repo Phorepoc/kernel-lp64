@@ -1,8 +1,8 @@
 // Copyright The Phorepoc Authors
 // SPDX-License-Identifier: EPL-2.0
-// phehv_arch.h -- what the virtual machine driver asks of an architecture. One back end is linked per kernel: arm64
-// (the architecture repository's hyp folder), later VT-x and AMD-V (chosen at run time by HvArchCaps). A kernel without one
-// has no HvArchCaps symbol (weak) and no device.
+// phehv_arch.h -- what the virtual machine driver (phehv.ldd) asks of an architecture. An architecture is a physical driver
+// named "PheHv.<name>": arm64 (phehv_arm64.pdd, the architecture repository's os/drivers/hv), later VT-x and AMD-V. The
+// kernel's device framework picks the one whose Validate accepts the machine.
 // Provenance: derived: new code (Phorepoc). not-read: KVM (GPL).
 #ifndef __PHEHV_ARCH_H__
 #define __PHEHV_ARCH_H__
@@ -35,13 +35,13 @@ public:
 	virtual TInt SetIrq(TUint aLine, TBool aLevel) = 0;
 	};
 
-extern "C" {
-void HvArchCaps(THvCaps& aCaps) __attribute__((weak));
-// aRamBytes: the guest memory it will map (sizes the tables)
-DHvMachine* HvArchNewMachine(TUint64 aRamBytes, TInt& aError) __attribute__((weak));
-// the back end's own test: small guests that need no driver and no monitor program. In the caller's thread, which is in a
-// critical section; KErrNone = passed, KErrNotSupported = no virtual machines here
-TInt HvArchSelfTest() __attribute__((weak));
-}
-TInt HvInstallDevice();		// the driver (phehv_ldd.cpp): called once by the kernel's extension start
+// what a physical driver ("PheHv.<name>") gives the logical one for a channel: DPhysicalDevice::Create makes it, the channel
+// owns it. Validate has already said that this machine has the hardware.
+class DHvArch : public DBase
+	{
+public:
+	virtual void Caps(THvCaps& aCaps) = 0;
+	// aRamBytes: the guest memory it will map (sizes the tables). NULL = aError
+	virtual DHvMachine* NewMachine(TUint64 aRamBytes, TInt& aError) = 0;
+	};
 #endif

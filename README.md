@@ -45,6 +45,10 @@ live in the architecture repositories, which build the kernel with this reposito
 - `os/kernel/lp64/p64rom.inc` -- the ROM builder: it turns the PORF file list (the pdk's `tools/p64rom.py`) into the
   ROM header, the XIP-relocated images and the ROM file system. A bootstrap includes it and provides the ROM area,
   the console output and `Die()`; a board with devices linked into the kernel defines `Lp64BuiltinDevice()`.
+  When the bootstrap's primary image header names an export directory, the ROM also gets `Z:\Sys\Bin\ekern.exe` and a copy of
+  that directory, so that the loader can load drivers that are files.
+- `os/drivers/hv/` -- the virtual machine driver `phehv.ldd` (`phehv_ldd.cpp`, the client interface `phehv.h`) and what it asks of an
+  architecture's physical driver (`phehv_arch.h`). A driver file, loaded on demand; the kernel knows nothing of it.
 
 The user-visible kernel headers (`include/e32*.h`, `u32*.h`), `common/` and `euser/` are not here: they belong to
 the user-side type model in core (`os/toolchain/shims/lp64_eka`), and the kernel build takes them from there.
