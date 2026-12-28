@@ -2033,6 +2033,7 @@ public:
 		TInt Add(DCodeSeg* aCodeSeg);
 		TInt Remove(DCodeSeg* aCodeseg);
 		DCodeSeg* Find(TLinAddr aAddress);
+		DCodeSeg* FindEntryPoint(TUint32 aLow);		// LP64: by the lower half of its entry point
 	private:
 		static TInt Compare(const DCodeSeg& aA, const DCodeSeg& aB);
 	private:

@@ -99,6 +99,25 @@ DCodeSeg* DCodeSeg::RCodeSegsByAddress::Find(TLinAddr aAddress)
 	}
 
 
+// LP64: the handle of a library is its entry point in a TInt, which holds the lower half of the address only. The code segments lie in very few
+// ranges of 4 GB: look in each of them.
+DCodeSeg* DCodeSeg::RCodeSegsByAddress::FindEntryPoint(TUint32 aLow)
+	{
+	RPointerArray<DCodeSeg>& array = iArray[iActive];
+	TInt i = 0;
+	while (i < array.Count())
+		{
+		const TLinAddr range = array[i]->iRunAddress & ~TLinAddr(KMaxTUint32);
+		DCodeSeg* s = Find(range | aLow);
+		if (s && s->iFileEntryPoint == (range | aLow))
+			return s;
+		TLinAddr last = range | KMaxTUint32;
+		array.SpecificFindInOrder((DCodeSeg*)(TLinAddr(&last)+1), i, Compare, EArrayFindMode_Last);	// the first one behind this range
+		}
+	return NULL;
+	}
+
+
 TInt DCodeSeg::RCodeSegsByAddress::Compare(const DCodeSeg& aA, const DCodeSeg& aB)
 	{
 	TLinAddr aa = (TLinAddr)&aA;
@@ -509,10 +528,11 @@ EXPORT_C DCodeSeg* DCodeSeg::CodeSegFromEntryPoint(TInt aEntryPoint)
 	{
 	CHECK_PRECONDITIONS(MASK_THREAD_CRITICAL,"DCodeSeg::CodeSegFromEntryPoint");		
 	__ASSERT_WITH_MESSAGE_MUTEX(CodeSegLock,"Code segment lock mutex held","DCodeSeg::CodeSegFromEntryPoint");
-	DCodeSeg* s = Kern::CodeSegFromAddress( (TLinAddr)aEntryPoint, TheCurrentThread->iOwningProcess );
-	if (s && s->iFileEntryPoint == TLinAddr(aEntryPoint))
+	// LP64: only the lower half of the address is given
+	DCodeSeg* s = TheCurrentThread->iOwningProcess->iCodeSeg;
+	if (s && TUint32(s->iFileEntryPoint) == TUint32(aEntryPoint))
 		return s;
-	return NULL;
+	return CodeSegsByAddress.FindEntryPoint(TUint32(aEntryPoint));
 	}
 
 DCodeSeg::DCodeSeg()
