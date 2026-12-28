@@ -888,6 +888,8 @@ void DFineMapping::UnmapPages(RPageArray::TIter aPages, TUint aMapInstanceCount)
 	addr = startAddr+OsAsid();
 	do InvalidateTLBForPage(addr);
 	while((addr+=KPageSize)<endAddr);
+#elif defined(TLB_MAINTENANCE_PER_PROCESS)
+	InvalidateTLBForAsid(OsAsid());		// PHOREPOC: DMemoryObject::UnmapPages does not tell every CPU any more
 #endif
 	}
 

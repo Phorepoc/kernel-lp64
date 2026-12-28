@@ -267,7 +267,7 @@ void DMemoryObject::UnmapPages(RPageArray::TIter aPages, TBool aDecommitting)
 	iter.Finish();
 	iMappings.Unlock();
 
-#ifdef COARSE_GRAINED_TLB_MAINTENANCE
+#if defined(COARSE_GRAINED_TLB_MAINTENANCE) && !defined(TLB_MAINTENANCE_PER_PROCESS)	// PHOREPOC: else the mappings did it, each for its process
 	InvalidateTLB();
 #endif
 	}
@@ -1326,6 +1326,40 @@ void DCoarseMemory::DPageTables::FlushTLB(TUint aStartIndex, TUint aEndIndex)
 		}
 	iter.Finish();
 	iMappings.Unlock();
+#elif defined(TLB_MAINTENANCE_PER_PROCESS)
+	// PHOREPOC: once for each process that maps these pages (a kernel mapping, or more processes than the list takes: everything)
+	const TUint KMaxListed = 8;
+	TUint asids[KMaxListed];
+	TUint count = 0;
+	TBool all = EFalse;
+	iMappings.Lock();
+	TMappingListIter iter;
+	DMemoryMapping* mapping = (DMemoryMapping*)iter.Start(iMappings);
+	while(mapping)
+		{
+		const TUint start = mapping->iStartIndex;
+		if(start<aEndIndex && start+mapping->iSizeInPages>aStartIndex)
+			{
+			const TUint asid = (TUint)mapping->OsAsid();
+			TUint i = 0;
+			while(i<count && asids[i]!=asid)
+				++i;
+			if(asid==(TUint)KKernelOsAsid || i==KMaxListed)
+				all = ETrue;
+			else if(i==count)
+				asids[count++] = asid;
+			}
+		iMappings.Unlock();
+		iMappings.Lock();
+		mapping = (DMemoryMapping*)iter.Next();
+		}
+	iter.Finish();
+	iMappings.Unlock();
+	if(all)
+		InvalidateTLB();
+	else
+		while(count)
+			InvalidateTLBForAsid(asids[--count]);
 #endif
 	}
 
