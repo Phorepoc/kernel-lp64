@@ -5,8 +5,9 @@
 // them. Every call runs in the caller's thread; Run is where a vCPU's thread lives, so the scheduler, priorities, processor
 // time and Kill work on a guest as on any thread.
 //
-// The guest's memory is a shared chunk that belongs to the machine: committed at creation, never paged or moved, open to
-// the monitor program. What the guest may cost and who may start one is decided in the two functions below, nowhere else.
+// The guest's memory is a chunk of the monitor program. The driver pins it: it is not paged or moved, and its pages stay the
+// machine's even when the monitor gives them back or ends. The kernel does not map it: a guest costs RAM, not the kernel's
+// addresses. What the guest may cost and who may start one is decided in the two functions below, nowhere else.
 // Provenance: derived: new code (Phorepoc). not-read: KVM (GPL).
 #include "phehv_arch.h"
 
@@ -16,14 +17,20 @@
 static TBool HvMayOpen()
 	{ return Kern::CurrentThreadHasCapability(ECapabilityWriteDeviceData, __PLATSEC_DIAGNOSTIC_STRING("Checked by PheHv")); }
 
-// all guests together: at most half of the RAM that would be free without them
-static TUint64 HvRamLimit(TUint64 aGuestBytes)
-	{ return ((TUint64)Kern::FreeRamInBytes() + aGuestBytes) / 2; }
+// what stays free for the system and its programs when all guests have their memory: a quarter of the machine's RAM, 768 MB at
+// most. A guest's memory cannot be swapped out here, so a machine that does not fit is refused, not started and slow
+static TUint HvKeepMb()
+	{ return Min((TUint)(Kern::SuperPage().iTotalRamSize >> 20) / 4, 768u); }
+
+// the free RAM (Kern::FreeRamInBytes ends at 2 GB: a TInt)
+extern "C" TUint64 Lp64FreeRamInBytes();
+static TUint HvFreeMb()
+	{ return (TUint)(Lp64FreeRamInBytes() >> 20); }
 
 const TUint64 KMB = 1 << 20;
 const TUint64 KMaxGuestRam = 0x7FF00000;		// a chunk's size is a TInt
-
-static TUint64 GuestBytes;						// all machines, under the system lock
+const TInt KPinStep = 16 << 20;					// one pin object each
+const TInt KMaxPins = 128;
 
 // ---- the channel = a machine
 
@@ -51,9 +58,9 @@ private:
 	TUint32 iReady;					// the machine is complete: iMachine, iVcpu do not change any more
 	TUint32 iStarted;				// a guest has run
 	TUint32 iTried;
-	DChunk* iChunk;
-	TLinAddr iRam;
-	TUint64 iCharged;
+	TPhysicalPinObject* iPins[KMaxPins];
+	TLinAddr iRam;					// in the monitor's process
+	TUint iRamSize;
 	};
 
 class DHvDevice : public DLogicalDevice
@@ -80,10 +87,7 @@ DHvChannel::~DHvChannel()
 	// no thread is inside a call: each holds a reference on the channel
 	for (TInt i = 0; i < KHvMaxVcpus; ++i) delete iVcpu[i];
 	delete iMachine;				// drops the translations, then the memory may go
-	if (iChunk) Kern::ChunkClose(iChunk);
-	NKern::LockSystem();
-	GuestBytes -= iCharged;
-	NKern::UnlockSystem();
+	for (TInt i = 0; i < KMaxPins; ++i) if (iPins[i]) Kern::DestroyPhysicalPinObject(iPins[i]);
 	if (iMutex) iMutex->Close(NULL);
 	}
 
@@ -99,37 +103,26 @@ TInt DHvChannel::Build(const THvMachineInfo& aInfo)
 		|| !aInfo.iVcpus || aInfo.iVcpus > caps.iMaxVcpus || aInfo.iVcpus > (TUint)KHvMaxVcpus)
 		return KErrArgument;
 	iTried = 1;
-	NKern::LockSystem();
-	const TUint64 limit = HvRamLimit(GuestBytes);
-	const TBool ok = GuestBytes + size <= limit;
-	if (ok) { GuestBytes += size; iCharged = size; }
-	NKern::UnlockSystem();
-	if (!ok)
+	const TUint left = HvFreeMb();						// the monitor has the memory already
+	if (left < HvKeepMb())
 		{
-		Kern::Printf("[hv] %d MB refused: guests may have %d MB together", (TInt)(size >> 20), (TInt)(limit >> 20));
+		Kern::Printf("[hv] %d MB refused: %d MB would be left, the system keeps %d", (TInt)(size >> 20), left, HvKeepMb());
 		return KErrNoMemory;
 		}
-	TChunkCreateInfo c;
-	c.iType = TChunkCreateInfo::ESharedKernelMultiple;
-	c.iMaxSize = (TInt)size;
-	c.iMapAttr = EMapAttrCachedMax;
-	c.iOwnsMemory = ETrue;
-	TUint32 attr;
-	TInt r = Kern::ChunkCreate(c, iChunk, iRam, attr);
-	if (r == KErrNone) r = Kern::ChunkCommit(iChunk, 0, (TInt)size);
-	if (r != KErrNone) return r;
+	iRam = (TLinAddr)aInfo.iRamHost;
+	iRamSize = (TUint)size;
+	TInt r;
 	iMachine = Arch()->NewMachine(size, r);
 	if (!iMachine) return r;
-	// the pages, 2 MB of addresses at a time
-	const TInt KStep = (TInt)(2 * KMB), KPages = KStep >> 12;
-	TPhysAddr* pages = (TPhysAddr*)Kern::Alloc(KPages * sizeof(TPhysAddr));
+	TPhysAddr* pages = (TPhysAddr*)Kern::Alloc((KPinStep >> 12) * sizeof(TPhysAddr));
 	if (!pages) return KErrNoMemory;
-	for (TInt off = 0; off < (TInt)size && r >= 0; off += KStep)
+	for (TInt off = 0, i = 0; off < (TInt)size && r == KErrNone; off += KPinStep, ++i)
 		{
-		const TInt n = Min(KStep, (TInt)size - off);
-		TLinAddr lin; TPhysAddr pa;
-		r = Kern::ChunkPhysicalAddress(iChunk, off, n, lin, attr, pa, pages);		// 1 = not contiguous
-		if (r >= 0) r = iMachine->MapMemory(aInfo.iRamBase + off, pages, n >> 12, 0);
+		const TInt n = Min(KPinStep, (TInt)size - off);
+		TPhysAddr pa; TUint32 attr; TUint colour;
+		r = Kern::CreatePhysicalPinObject(iPins[i]);
+		if (r == KErrNone) r = Kern::PinPhysicalMemory(iPins[i], iRam + off, n, EFalse, pa, pages, attr, colour);
+		if (r == KErrNone) r = iMachine->MapMemory(aInfo.iRamBase + off, pages, n >> 12, 0);
 		}
 	Kern::Free(pages);
 	for (TUint i = 0; i < aInfo.iVcpus && r == KErrNone; ++i) r = iMachine->NewVcpu(i, iVcpu[i]);
@@ -141,11 +134,22 @@ TInt DHvChannel::Build(const THvMachineInfo& aInfo)
 
 TInt DHvChannel::Create(const THvMachineInfo& aInfo)
 	{
+	// the memory must be the caller's own and writable: read and written back the way a user access does it, so any other address
+	// ends the thread like every bad pointer. Both ends of each part: a part is pinned only when it lies in one mapping
+	if (aInfo.iRamSize > KMaxGuestRam || (aInfo.iRamHost & (KMB / 256 - 1))) return KErrArgument;
+	for (TUint64 off = 0; off < aInfo.iRamSize; off += KPinStep)
+		{
+		const TUint64 last = Min<TUint64>(off + KPinStep, aInfo.iRamSize) - 1;
+		TUint8 b;
+		kumemget(&b, (TAny*)(TLinAddr)(aInfo.iRamHost + off), 1);
+		kumemput((TAny*)(TLinAddr)(aInfo.iRamHost + off), &b, 1);
+		kumemget(&b, (TAny*)(TLinAddr)(aInfo.iRamHost + last), 1);
+		kumemput((TAny*)(TLinAddr)(aInfo.iRamHost + last), &b, 1);
+		}
 	NKern::ThreadEnterCS();
 	Kern::MutexWait(*iMutex);
 	TInt r = Build(aInfo);
 	Kern::MutexSignal(*iMutex);
-	if (r == KErrNone) r = Kern::MakeHandleAndOpen(NULL, iChunk);
 	NKern::ThreadLeaveCS();
 	return r;
 	}
@@ -170,7 +174,8 @@ TInt DHvChannel::Run(TUint aVcpu, TAny* aExit)
 		{	// what the monitor loaded, for a guest that starts with its caches off
 		NKern::ThreadEnterCS();
 		Kern::MutexWait(*iMutex);
-		if (!iStarted) iMachine->SyncMemory(iRam, (TUint)iCharged);
+		XTRAPD(gone, XT_DEFAULT, if (!iStarted) iMachine->SyncMemory(iRam, iRamSize));		// (gone: the monitor gave the memory back)
+		(void)gone;
 		__atomic_store_n(&iStarted, 1, __ATOMIC_SEQ_CST);
 		Kern::MutexSignal(*iMutex);
 		NKern::ThreadLeaveCS();
@@ -205,6 +210,8 @@ TInt DHvChannel::Request(TInt aReqNo, TAny* a1, TAny* a2)
 			NKern::ThreadEnterCS();
 			Arch()->Caps(c);
 			NKern::ThreadLeaveCS();
+			const TUint room = HvFreeMb(), keep = HvKeepMb();
+			c.iRoomMb = room > keep ? Min(room - keep, (TUint)(KMaxGuestRam >> 20)) : 0;
 			kumemput(a1, &c, sizeof(c));
 			return KErrNone;
 			}
