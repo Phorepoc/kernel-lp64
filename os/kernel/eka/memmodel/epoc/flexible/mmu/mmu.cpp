@@ -45,6 +45,9 @@ __ASSERT_COMPILE(sizeof(SPageInfo)==(1<<KPageInfoShift));
 SPageInfo* SPageInfo::SafeFromPhysAddr(TPhysAddr aAddress)
 	{
 	__NK_ASSERT_DEBUG((aAddress&KPageMask)==0);
+	// device memory can lie past the addresses that the page information has room for (a 64-bit PCI window): it has none
+	if ((TUint64)aAddress >= ((TUint64)(KPageInfoLinearEnd - KPageInfoLinearBase) >> KPageInfoShift) << KPageShift)
+		return 0;
 	TUint index = aAddress>>(KPageShift+KPageShift-KPageInfoShift);
 	TUint flags = ((TUint8*)KPageInfoMap)[index>>3];
 	TUint mask = 1<<(index&7);
