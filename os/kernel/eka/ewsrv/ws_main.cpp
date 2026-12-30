@@ -1329,7 +1329,7 @@ void CNotifierManager::DoAddPlugInL(const TDesC& aPath,const TDesC& aFileName,co
 	iLibraries->AppendL(lib);
 	CleanupStack::Pop(); // lib
 	TLibraryFunction libEntry=lib.Lookup(1);
-	CArrayPtr<MNotifierBase2>* array=REINTERPRET_CAST(CArrayPtr<MNotifierBase2>*,(libEntry)());
+	CArrayPtr<MNotifierBase2>* array=((CArrayPtr<MNotifierBase2>*(*)())libEntry)();	// LP64: TLibraryFunction returns a TInt
 	User::LeaveIfNull(array);
 	CleanupStack::PushL(TCleanupItem(DeleteTemp,array));
 	while (array->Count()>0)
