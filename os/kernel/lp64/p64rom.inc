@@ -4,7 +4,8 @@
 // the ROM header records, the P64Image placement and relocation, the ROM file system from the PORF list
 // (the pdk's tools/p64rom.py). Included by a file that provides: RomArea + RomVa(), KUserRomSize, KHelloCodeOffset and the
 // other code offsets, _binary_romfiles_bin_start (the PORF list), kputs/kputdec/kputhex/Trace/Die, the P64Image
-// loader (p64loader.h) and the kernel headers; optionally BOARD_ROM_LIST_MAX (list only the first images).
+// loader (p64loader.h) and the kernel headers; optionally BOARD_ROM_LIST_MAX (list only the first images) and
+// BOARD_BOOT_ALIVE() (called for every file: a board whose loader armed a watchdog restarts its count).
 // Provenance: Phorepoc code; the ROM formats follow e32rom.h (EPL-1.0).
 
 static void SetName(TRomEntry& e, const char* n)
@@ -60,13 +61,36 @@ static TUint8* RomAlloc(u32 aSize, u32 aAlign)
 // "client caps within the plugin's" check refused every plugin to a capability-checked ROM client.
 const TUint32 KP64RomAllCaps = (1u << ECapability_Limit) - 1;
 const TInt KMaxRomRefs = 96;	// the DLLs one image imports from (24 -> 96, the ui set: eikcoctl imports 48)
+#ifndef BOARD_BOOT_ALIVE
+#define BOARD_BOOT_ALIVE() ((void)0)
+#endif
+// The images by leaf name and the directory nodes by (parent, name) are found through hash chains. A walk over every
+// image for each imported function and over every node for each path component took more than ten seconds on a
+// Cortex-A53 (2173 images, 6471 files). Chains keep the order of entry: the first image of a name is found, as by the walk.
+const u32 KRomHashSize = 4096;
+struct SRomChain { TInt iFirst, iLast; };		// index + 1, 0 = empty
+static u32 RomHash(u32 aSeed, const char* aName, TInt aLen)
+	{
+	u32 h = 2166136261u ^ (aSeed * 0x9E3779B1u);
+	for (TInt i = 0; i < aLen; ++i)
+		{
+		char c = aName[i];
+		if (c >= 'A' && c <= 'Z') c += 32;
+		h = (h ^ (TUint8)c) * 16777619u;
+		}
+	return (h ^ (h >> 15)) & (KRomHashSize - 1);
+	}
+static TInt NameLen(const char* a) { TInt n = 0; while (a[n]) ++n; return n; }
 struct SRomImage
 	{
+	TInt iNext;			// in its hash chain: index + 1, 0 = the last
 	const char* iLeaf; TUint8* iCode; SP64Info iInfo; TRomImageHeader* iHdr;
 	const TUint8* iImg; u32 iImgSize; TUint8* iDataInit; const char* iPath;	// for the import pass
 	TRomImageHeader* iRefs[KMaxRomRefs]; TInt iRefCount;
 	};
 static SRomImage* RomImages; static TInt RomImageMax;
+static SRomChain* RomImageHash; static SRomChain* RomNodeHash;
+static TInt RomLastImage;	// of the last import: an image's imports come library by library
 // each ROM image's code range + leaf name in the bootstrap's own .data (still mapped after the hand-off, unlike the
 // bootstrap ROM view): the exit dump names the DLL + offset of a panicking thread's PC without the code-seg mutex
 struct SRomWhere { u32 iBase, iSize; char iLeaf[24]; };
@@ -89,18 +113,24 @@ static const char* Leaf(const char* aPath)
 	{ const char* l = aPath; for (const char* c = aPath; *c; ++c) if (*c == 0x5c) l = c + 1; return l; }
 static p64_u64 RomResolve(const char* aDll, p64_u32 aOrd, void*)
 	{
-	for (TInt i = 0; i < RomImageCount; ++i)
-		if (NameEq(aDll, RomImages[i].iLeaf))
-			{
-			TInt k = 0;
-			while (k < RomRefCount && RomRefs[k] != RomImages[i].iHdr) ++k;
-			if (k == RomRefCount && RomRefCount < RomImageMax) RomRefs[RomRefCount++] = RomImages[i].iHdr;
-			return P64Export(RomImages[i].iCode, RomImages[i].iInfo, aOrd);
-			}
+	TInt i = RomLastImage;
+	if (i >= RomImageCount || !NameEq(aDll, RomImages[i].iLeaf))
+		{
+		i = RomImageHash[RomHash(0, aDll, NameLen(aDll))].iFirst - 1;
+		while (i >= 0 && !NameEq(aDll, RomImages[i].iLeaf)) i = RomImages[i].iNext - 1;
+		}
+	if (i >= 0)
+		{
+		RomLastImage = i;
+		TInt k = 0;
+		while (k < RomRefCount && RomRefs[k] != RomImages[i].iHdr) ++k;
+		if (k == RomRefCount && RomRefCount < RomImageMax) RomRefs[RomRefCount++] = RomImages[i].iHdr;
+		return P64Export(RomImages[i].iCode, RomImages[i].iInfo, aOrd);
+		}
 	kputs("  [aboot] unresolved import from "); kputs(aDll); kputs("\n");
 	return 0;
 	}
-struct SRomNode { const char* iName; TInt iNameLen; TInt iParent; TBool iDir; TLinAddr iAddr; TInt iSize; TUint8 iAtt; };
+struct SRomNode { const char* iName; TInt iNameLen; TInt iParent; TBool iDir; TLinAddr iAddr; TInt iSize; TInt iNext; TUint8 iAtt; };
 // the node tables are sized by the ROM's own paths (one root + one node per path component: the exact upper
 // bound), from the ROM area as the image tables -- 256 dirs + 4096 files stopped the parity phone set
 // ("ROM directory tree too big"); used while the bootstrap builds the tree only
@@ -108,7 +138,8 @@ static SRomNode* RomNodes; static TInt* RomKids; static u32* RomOffs; static TIn
 static TInt RomNodeCount, RomNodeMax;
 static TInt RomChild(TInt aParent, const char* aName, TInt aLen, TBool aDir)
 	{
-	for (TInt i = 1; i < RomNodeCount; ++i)
+	SRomChain& chain = RomNodeHash[RomHash((u32)aParent + 1, aName, aLen)];
+	for (TInt i = chain.iFirst - 1; i >= 0; i = RomNodes[i].iNext - 1)
 		if (RomNodes[i].iParent == aParent && RomNodes[i].iNameLen == aLen && RomNodes[i].iDir == aDir)
 			{	// case-folded as rombuild and F32 (Private\200113DD\content + private\200113dd\x were two dirs:
 				// the lookup found the one without content -> MCS read no menu data, matrixmenu's root folder was empty)
@@ -125,6 +156,9 @@ static TInt RomChild(TInt aParent, const char* aName, TInt aLen, TBool aDir)
 	if (RomNodeCount >= RomNodeMax) Die("ROM directory tree too big");	// cannot happen: RomNodeMax is the bound
 	SRomNode& n = RomNodes[RomNodeCount];
 	n.iName = aName; n.iNameLen = aLen; n.iParent = aParent; n.iDir = aDir; n.iAddr = 0; n.iSize = 0; n.iAtt = aDir ? 0x10 : 0;
+	n.iNext = 0;
+	if (chain.iLast) RomNodes[chain.iLast - 1].iNext = RomNodeCount + 1; else chain.iFirst = RomNodeCount + 1;
+	chain.iLast = RomNodeCount + 1;
 	return RomNodeCount++;
 	}
 static TInt CmpFold(const SRomNode& a, const SRomNode& b)
@@ -196,6 +230,9 @@ static TLinAddr BuildRomFiles(TRomHeader& rh, TRomRootDirectoryList& aRoot)
 	RomImages = (SRomImage*)RomAlloc(count * sizeof(SRomImage), 16);
 	RomRefs = (TRomImageHeader**)RomAlloc(count * sizeof(TRomImageHeader*), 16);
 	for (u32 i = 0; i < count * sizeof(SRomImage); ++i) ((TUint8*)RomImages)[i] = 0;
+	RomImageHash = (SRomChain*)RomAlloc(2 * KRomHashSize * sizeof(SRomChain), 16);
+	RomNodeHash = RomImageHash + KRomHashSize;
+	for (u32 i = 0; i < KRomHashSize; ++i) RomImageHash[i].iFirst = RomImageHash[i].iLast = RomNodeHash[i].iFirst = RomNodeHash[i].iLast = 0;
 	RomNodeMax = 4;			// the root, and Sys\Bin\ekern.exe below
 	for (TInt f = 0; f < count; ++f)
 		{ ++RomNodeMax; for (const char* c = files[f].iPath; *c; ++c) if (*c == 0x5c) ++RomNodeMax; }
@@ -222,6 +259,7 @@ static TLinAddr BuildRomFiles(TRomHeader& rh, TRomRootDirectoryList& aRoot)
 		{
 		const SRomFile& rf = files[f];
 		const TUint8* img = base + rf.iOffset;
+		BOARD_BOOT_ALIVE();
 		// the path's nodes: dirs, then the leaf
 		TInt parent = 0; const char* seg = rf.iPath; const char* leaf = rf.iPath;
 		for (const char* c = rf.iPath; *c; ++c)
@@ -235,7 +273,7 @@ static TLinAddr BuildRomFiles(TRomHeader& rh, TRomRootDirectoryList& aRoot)
 		if (rf.iKind == 0)
 			{
 			TUint8* d = RomAlloc(rf.iSize, 8);
-			for (u32 i = 0; i < rf.iSize; ++i) d[i] = img[i];
+			P64Copy(d, img, rf.iSize);
 			n.iAddr = RomVa(d);
 			continue;
 			}
@@ -275,6 +313,11 @@ static TLinAddr BuildRomFiles(TRomHeader& rh, TRomRootDirectoryList& aRoot)
 		const SP64Info& hi = ri.iInfo;
 		TRomImageHeader& h = *(TRomImageHeader*)RomAlloc(sizeof(TRomImageHeader), 16);
 		ri.iLeaf = leaf; ri.iHdr = &h;
+		{
+		SRomChain& chain = RomImageHash[RomHash(0, leaf, len)];
+		if (chain.iLast) RomImages[chain.iLast - 1].iNext = RomImageCount + 1; else chain.iFirst = RomImageCount + 1;
+		chain.iLast = RomImageCount + 1;
+		}
 		// the initial .data sits at its LINK distance from the code (as before): the PLT reaches .got.plt PC-relative
 		// (adrp), so the resolved GOT is read from this ROM copy; absolute data references are relocated to the run
 		// address. The loader copies the initial .data to the run address (InitData).
@@ -367,6 +410,7 @@ static TLinAddr BuildRomFiles(TRomHeader& rh, TRomRootDirectoryList& aRoot)
 	for (TInt i = 0; i < RomImageCount; ++i)
 		{
 		SRomImage& ri = RomImages[i];
+		BOARD_BOOT_ALIVE();
 		RomRefCount = 0;
 		TInt r = P64Import(ri.iImg, ri.iImgSize, ri.iInfo, ri.iCode, ri.iDataInit, RomResolve, NULL);
 		if (r != EP64Ok) { Trace("P64Import error", (u64)(TInt64)r); Die(ri.iPath); }

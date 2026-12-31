@@ -11,6 +11,26 @@ static inline p64_u16 Rd16(const p64_u8* p) { return (p64_u16)(p[0] | (p[1] << 8
 static inline p64_u64 Rd64(const p64_u8* p) { return Rd32(p) | ((p64_u64)Rd32(p + 4) << 32); }
 static inline void Wr64(p64_u8* p, p64_u64 v) { for (int i = 0; i < 8; ++i) p[i] = (p64_u8)(v >> (8 * i)); }
 
+void P64Copy(p64_u8* aTo, const p64_u8* aFrom, p64_u32 aSize)
+	{
+	p64_u32 i = 0;
+	if (!(((unsigned long long)(__UINTPTR_TYPE__)aTo | (unsigned long long)(__UINTPTR_TYPE__)aFrom) & 7))
+		{
+		typedef p64_u64 __attribute__((may_alias)) TWord;
+		TWord* d = (TWord*)aTo; const TWord* s = (const TWord*)aFrom;
+		const p64_u32 n = aSize >> 3;
+		p64_u32 w = 0;
+		for (; w + 4 <= n; w += 4)
+			{
+			const p64_u64 a = s[w], b = s[w + 1], c = s[w + 2], e = s[w + 3];
+			d[w] = a; d[w + 1] = b; d[w + 2] = c; d[w + 3] = e;
+			}
+		for (; w < n; ++w) d[w] = s[w];
+		i = n << 3;
+		}
+	for (; i < aSize; ++i) aTo[i] = aFrom[i];
+	}
+
 // The E32Image header CRC: reflected CRC-32 (0xEDB88320), register starting at 0, no final inversion -- the same
 // value as emitter/e32image.py mem_crc32() -- over the header with iHeaderCrc set to KP64CrcInit.
 static p64_u32 HeaderCrc(const p64_u8* aImage, p64_u32 aLength)
@@ -114,10 +134,12 @@ static int Relocate(const p64_u8* aImage, p64_u32 aOff, p64_u8* aBuf, p64_u32 aB
 
 int P64Load(const p64_u8* aImage, const SP64Info& aInfo, p64_u8* aCode, p64_u64 aCodeRun, p64_u8* aData, p64_u64 aDataRun)
 	{
-	for (p64_u32 i = 0; i < aInfo.iCodeSize; ++i)
-		aCode[i] = aImage[aInfo.iCodeOffset + i];
-	for (p64_u32 i = 0; i < aInfo.iDataSize; ++i)
-		aData[i] = aInfo.iDataOffset ? aImage[aInfo.iDataOffset + i] : 0;
+	P64Copy(aCode, aImage + aInfo.iCodeOffset, aInfo.iCodeSize);
+	if (aInfo.iDataOffset)
+		P64Copy(aData, aImage + aInfo.iDataOffset, aInfo.iDataSize);
+	else
+		for (p64_u32 i = 0; i < aInfo.iDataSize; ++i)
+			aData[i] = 0;
 	for (p64_u32 i = 0; i < aInfo.iBssSize; ++i)
 		aData[aInfo.iDataSize + i] = 0;
 	const p64_u64 cd = aCodeRun - aInfo.iCodeBase, dd = aDataRun - aInfo.iDataBase;

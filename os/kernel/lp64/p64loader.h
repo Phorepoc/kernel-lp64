@@ -55,6 +55,9 @@ struct SP64Info
 // Check the header (signature, CPU, LP64 flag, header CRC, section bounds) and fill aInfo.
 int P64Parse(const p64_u8* aImage, p64_u32 aLength, SP64Info& aInfo);
 
+// Copy aSize bytes, in 8-byte words where both ends allow it (a kernel's ROM list is 8-aligned, and hundreds of MB).
+void P64Copy(p64_u8* aTo, const p64_u8* aFrom, p64_u32 aSize);
+
 // Copy code and data out of the image into the run buffers (aCode: iCodeSize bytes; aData: iDataSize + iBssSize,
 // .bss zeroed) and apply both relocation sections for the given run addresses. Words are 64-bit, deltas 64-bit.
 int P64Load(const p64_u8* aImage, const SP64Info& aInfo, p64_u8* aCode, p64_u64 aCodeRun, p64_u8* aData, p64_u64 aDataRun);
