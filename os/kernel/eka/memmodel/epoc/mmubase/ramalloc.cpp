@@ -1351,6 +1351,13 @@ void DRamAllocator::FreeRamPages(TPhysAddr* aPageList, TInt aNumPages, TZonePage
 	@param aZone			The RAM zone to clear.
 	@param aRequiredPages	The maximum number of pages to clear.
 */
+// PHOREPOC: a page that a program writes to all the time cannot be moved: the move is given up when the page is touched. The search began
+// at the start of the zone each time, so each page table paid again for all such pages below the first one that can be moved.
+// For one second the search goes on where the last one ended; the pages before that place are tried last.
+static SZone* ClearedZone;				// all three under the RamAllocLock
+static TUint ClearedUpTo;
+static TUint32 ClearedAt;
+
 void DRamAllocator::ZoneClearPages(SZone& aZone, TUint aRequiredPages)
 	{
 	__KTRACE_OPT(KMMU, 
@@ -1375,11 +1382,23 @@ void DRamAllocator::ZoneClearPages(SZone& aZone, TUint aRequiredPages)
 			}
 		}
 	// Move the required number of movable pages.
-	for (offset = 0; aRequiredPages; offset++)
+	TUint first = 0;
+	if (ClearedZone == &aZone && NKern::TickCount() - ClearedAt < (TUint32)NKern::TimerTicks(1000))
+		first = ClearedUpTo;
+	TUint end = KMaxTUint;
+	for (offset = first; aRequiredPages; offset++)
 		{
-		TInt r = NextAllocatedPage(&aZone, offset, EPageMovable);
-		if (r != KErrNone)
-			break;
+		TInt r = offset < end ? NextAllocatedPage(&aZone, offset, EPageMovable) : KErrNotFound;
+		if (r != KErrNone || offset >= end)
+			{
+			if (!first)
+				break;
+			// the end of the zone: now the pages before the place where this search began
+			end = first;
+			first = 0;
+			offset = KMaxTUint;					// (the loop makes it 0)
+			continue;
+			}
 		if (iContiguousReserved && aZone.iBma[EPageFixed]->NotFree(offset, 1))
 			{
 			offset++;
@@ -1395,6 +1414,12 @@ void DRamAllocator::ZoneClearPages(SZone& aZone, TUint aRequiredPages)
 			__NK_ASSERT_DEBUG(newZone != &aZone);
 #endif
 			aRequiredPages--;
+			if (ClearedZone != &aZone || !first)
+				{
+				ClearedZone = &aZone;			// this search began at the start of the zone
+				ClearedAt = NKern::TickCount();
+				}
+			ClearedUpTo = offset + 1;
 			}
 		}
 	}
