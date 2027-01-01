@@ -1335,7 +1335,7 @@ TLinAddr Mmu::TTempMapping::Map(TPhysAddr aPage, TUint aColour, TPte aBlankPte)
 	{
 	__NK_ASSERT_DEBUG(iSize>=1);
 	__NK_ASSERT_DEBUG(iCount==0);
-	__NK_ASSERT_DEBUG(!(aBlankPte & ~KPageMask));
+	__NK_ASSERT_DEBUG(!(aBlankPte & KPdePtePhysAddrMask));
 
 	TUint colour = aColour & KPageColourMask;
 	TLinAddr addr = iLinAddr + (colour << KPageShift);
@@ -1598,7 +1598,7 @@ TBool Mmu::MapPages(TPte* const aPtePtr, const TUint aCount, TPhysAddr* aPages, 
 			{
 			// already mapped...
 #ifdef _DEBUG
-			if((pte^pagePhys)>=TPte(KPageSize))
+			if(((pte^pagePhys)&KPdePtePhysAddrMask)!=0)
 				{
 				// but different!
 				Kern::Printf("Mmu::MapPages already mapped %x->%x",pagePhys,pte);
@@ -1640,7 +1640,7 @@ TBool Mmu::MapPages(TPte* const aPtePtr, const TUint aCount, TPhysAddr* aPages, 
 					{
 					// already mapped...
 #ifdef _DEBUG
-					if((pte^pagePhys)>=TPte(KPageSize))
+					if(((pte^pagePhys)&KPdePtePhysAddrMask)!=0)
 						{
 						// but different!
 						Kern::Printf("Mmu::MapPages already mapped %x->%x",pagePhys,pte);
@@ -1731,7 +1731,7 @@ void Mmu::RemapPage(TPte* const aPtePtr, TPhysAddr& aPage, TPte aBlankPte)
 			// address or the page is pinned.
 			if (pagedState != SPageInfo::EPagedPinned)
 				{
-				if ((pte^pagePhys) < TPte(KPageSize))
+				if (((pte^pagePhys)&KPdePtePhysAddrMask) == 0)
 					return;
 				if (Mmu::IsPteInaccessible(pte))
 					{
@@ -2028,7 +2028,7 @@ TBool Mmu::PageInPages(TPte* const aPtePtr, const TUint aCount, TPhysAddr* aPage
 #ifdef _DEBUG
 		if(pte!=KPteUnallocatedEntry)
 			{
-			if ((pte^page)>=TPte(KPageSize) && !Mmu::IsPteInaccessible(pte) &&
+			if (((pte^page)&KPdePtePhysAddrMask)!=0 && !Mmu::IsPteInaccessible(pte) &&
 				!Mmu::IsPteReadOnly(pte))
 				{
 				// Page has been mapped before but the physical address is different
@@ -2040,7 +2040,7 @@ TBool Mmu::PageInPages(TPte* const aPtePtr, const TUint aCount, TPhysAddr* aPage
 #endif
 		if(!Mmu::IsPteMoreAccessible(aBlankPte,pte))
 			{
-			__NK_ASSERT_DEBUG((pte^page) < (TUint)KPageSize); // Must be the same physical addr.
+			__NK_ASSERT_DEBUG(((pte^page)&KPdePtePhysAddrMask) == 0); // Must be the same physical addr.
 			return true; // return true to keep page table (it already had at least page mapped)
 			}
 
@@ -2074,7 +2074,7 @@ TBool Mmu::PageInPages(TPte* const aPtePtr, const TUint aCount, TPhysAddr* aPage
 #ifdef _DEBUG
 				if(pte!=KPteUnallocatedEntry)
 					{
-					if ((pte^page)>=TPte(KPageSize) && !Mmu::IsPteInaccessible(pte) &&
+					if (((pte^page)&KPdePtePhysAddrMask)!=0 && !Mmu::IsPteInaccessible(pte) &&
 						!Mmu::IsPteReadOnly(pte))
 						{
 						// Page has been mapped before but the physical address is different
@@ -2096,7 +2096,7 @@ TBool Mmu::PageInPages(TPte* const aPtePtr, const TUint aCount, TPhysAddr* aPage
 					pPte[-1] = pte;
 					}
 				else
-					__NK_ASSERT_DEBUG((pte^page) < (TUint)KPageSize); // Must be the same physical addr.	
+					__NK_ASSERT_DEBUG(((pte^page)&KPdePtePhysAddrMask) == 0); // Must be the same physical addr.	
 				}
 			}
 		while(pPte!=pPteEnd);

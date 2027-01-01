@@ -1559,7 +1559,7 @@ TInt DPager::PteAndInfoFromLinAddr(	TInt aOsAsid, TLinAddr aAddress, DMemoryMapp
 	if(pte==KPteUnallocatedEntry)
 		return KErrNotFound;
 
-	SPageInfo* pi = SPageInfo::SafeFromPhysAddr(pte & ~KPageMask);
+	SPageInfo* pi = SPageInfo::SafeFromPhysAddr(pte & KPdePtePhysAddrMask);
 	if(!pi)
 		return KErrNotFound;
 	aPageInfo = pi;
@@ -2554,7 +2554,7 @@ TInt TestPageState(TLinAddr aAddr)
 	if (pte!=Mmu::MakePteInaccessible(pte,0))
 		r |= EPageStatePteValid;
 	
-	pageInfo = SPageInfo::SafeFromPhysAddr(pte&~KPageMask);
+	pageInfo = SPageInfo::SafeFromPhysAddr(pte&KPdePtePhysAddrMask);
 	if(pageInfo)
 		{
 		r |= pageInfo->Type();
