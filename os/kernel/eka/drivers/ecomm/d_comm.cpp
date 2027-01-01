@@ -992,7 +992,9 @@ void DChannelComm::ReceiveIsr(TUint* aChar, TInt aCount, TInt aXonXoff)
 			// need to complete client request
 			iRxBufCompleteIndex=p;
 			iRxOutstanding=EFalse;
-            RxComplete();
+			// Phorepoc: always the DFC, as DrainRxBuffer() below. RxComplete() completes at once when the physical driver delivers from a thread
+			// (USB serial ports), and that takes iLock again
+			iRxCompleteDfc.Add();
 			}
 		else if (count>=iRxDrainThreshold)
 			{
