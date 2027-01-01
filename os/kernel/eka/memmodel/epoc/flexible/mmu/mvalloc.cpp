@@ -709,7 +709,7 @@ TVirtualSlab* RVirtualAllocSlabSet::NewSlab(TLinAddr aAddr, TUint aSlabType)
 
 	TVirtualSlab* slab = 0;
 	TLinAddr base;
-	TUint size;
+	TSizeT size;
 	TInt r = iAllocator->Alloc(base,size,aAddr&~KVirtualAllocSlabMask,KVirtualAllocSlabSize,aSlabType);
 	if(r==KErrNone)
 		{
@@ -853,7 +853,7 @@ TInt RVirtualAllocator::Construct(TLinAddr aStart, TLinAddr aEnd, TUint aNumSlab
 	}
 
 
-TUint RVirtualAllocator::AdjustRegion(TLinAddr& aAddr, TUint& aSize)
+TUint RVirtualAllocator::AdjustRegion(TLinAddr& aAddr, TSizeT& aSize)
 	{
 	TLinAddr first = aAddr;
 	TLinAddr last = (aAddr+aSize-1);
@@ -869,7 +869,7 @@ TUint RVirtualAllocator::AdjustRegion(TLinAddr& aAddr, TUint& aSize)
 	}
 
 
-TInt RVirtualAllocator::Alloc(TLinAddr& aAddr, TUint& aSize, TLinAddr aRequestedAddr, TUint aRequestedSize, TUint aSlabType)
+TInt RVirtualAllocator::Alloc(TLinAddr& aAddr, TSizeT& aSize, TLinAddr aRequestedAddr, TSizeT aRequestedSize, TUint aSlabType)
 	{
 	TRACE2(("RVirtualAllocator::Alloc(?,?,0x%08x,0x%08x,%d)",aRequestedAddr,aRequestedSize,aSlabType));
 
@@ -913,7 +913,7 @@ TInt RVirtualAllocator::Alloc(TLinAddr& aAddr, TUint& aSize, TLinAddr aRequested
 		return KErrArgument;
 		}
 
-	TUint offset = TUint(aAddr-iBase)>>KVirtualAllocSlabShift;
+	TUint offset = (aAddr-iBase)>>KVirtualAllocSlabShift;
 	if(!iAllocator->NotFree(offset,size))
 		{
 		iAllocator->Alloc(offset,size);
@@ -927,7 +927,7 @@ TInt RVirtualAllocator::Alloc(TLinAddr& aAddr, TUint& aSize, TLinAddr aRequested
 	}
 
 
-void RVirtualAllocator::Free(TLinAddr aAddr, TUint aSize)
+void RVirtualAllocator::Free(TLinAddr aAddr, TSizeT aSize)
 	{
 	if(!aSize)
 		return;
@@ -957,7 +957,7 @@ void RVirtualAllocator::Free(TLinAddr aAddr, TUint aSize)
 	}
 
 
-TBool RVirtualAllocator::CheckSlabType(TLinAddr aAddr, TUint aSize, TUint aSlabType)
+TBool RVirtualAllocator::CheckSlabType(TLinAddr aAddr, TSizeT aSize, TUint aSlabType)
 	{
 	TRACE2(("RVirtualAllocator::CheckSlabType(0x%08x,0x%08x,%d)",aAddr,aSize,aSlabType));
 	if(!aSize)
@@ -986,7 +986,7 @@ TBool RVirtualAllocator::CheckSlabType(TLinAddr aAddr, TUint aSize, TUint aSlabT
 // RBackwardsVirtualAllocator
 //
 
-TInt RBackwardsVirtualAllocator::Alloc(TLinAddr& aAddr, TUint& aSize, TLinAddr aRequestedAddr, TUint aRequestedSize, TUint aSlabType)
+TInt RBackwardsVirtualAllocator::Alloc(TLinAddr& aAddr, TSizeT& aSize, TLinAddr aRequestedAddr, TSizeT aRequestedSize, TUint aSlabType)
 	{
 	if(aRequestedAddr)
 		aRequestedAddr = (iBase+iSize)-(aRequestedAddr+aRequestedSize-iBase);
@@ -997,7 +997,7 @@ TInt RBackwardsVirtualAllocator::Alloc(TLinAddr& aAddr, TUint& aSize, TLinAddr a
 	}
 
 
-void RBackwardsVirtualAllocator::Free(TLinAddr aAddr, TUint aSize)
+void RBackwardsVirtualAllocator::Free(TLinAddr aAddr, TSizeT aSize)
 	{
 	RVirtualAllocator::Free((iBase+iSize)-(aAddr+aSize-iBase),aSize);
 	}

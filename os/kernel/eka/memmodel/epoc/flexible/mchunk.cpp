@@ -116,7 +116,7 @@ TInt DMemModelChunk::DoCreate(SChunkCreateInfo& aInfo)
 
 	iMaxSize = MM::RoundToPageSize(aInfo.iMaxSize);
 
-	TInt maxpages=iMaxSize>>KPageShift;
+	TInt maxpages=(TInt)(iMaxSize>>KPageShift);
 	if (iAttributes & EDisconnected)
 		{
 		TBitMapAllocator* pM=TBitMapAllocator::New(maxpages,ETrue);
@@ -371,9 +371,9 @@ TInt DMemModelChunk::PhysicalAddress(TInt aOffset, TInt aSize, TLinAddr& aKernel
 
 
 #if defined(__SYMBIAN_LP64__)
-TInt DMemModelChunk::DoCommit(TInt aOffset, TInt aSize, TCommitType aCommitType, TPhysAddr* aExtraArg)
+TInt DMemModelChunk::DoCommit(TChunkSize aOffset, TChunkSize aSize, TCommitType aCommitType, TPhysAddr* aExtraArg)
 #else
-TInt DMemModelChunk::DoCommit(TInt aOffset, TInt aSize, TCommitType aCommitType, TUint32* aExtraArg)
+TInt DMemModelChunk::DoCommit(TChunkSize aOffset, TChunkSize aSize, TCommitType aCommitType, TUint32* aExtraArg)
 #endif
 	{
 	__KTRACE_OPT(KMMU,Kern::Printf("DMemModelChunk::DoCommit %x+%x type=%d extra=%08x",aOffset,aSize,aCommitType,aExtraArg));
@@ -425,7 +425,7 @@ TInt DMemModelChunk::DoCommit(TInt aOffset, TInt aSize, TCommitType aCommitType,
 	}
 
 
-void DMemModelChunk::DoDecommit(TInt aOffset, TInt aSize)
+void DMemModelChunk::DoDecommit(TChunkSize aOffset, TChunkSize aSize)
 	{
 	__KTRACE_OPT(KMMU,Kern::Printf("DMemModelChunk::DoDecommit %x+%x",aOffset,aSize));
 
@@ -433,7 +433,7 @@ void DMemModelChunk::DoDecommit(TInt aOffset, TInt aSize)
 
 	TUint index = MM::BytesToPages(aOffset);
 	TUint count = MM::BytesToPages(aSize);
-	iSize -= count*KPageSize;
+	iSize -= (TChunkSize)count*KPageSize;
 	if(iAttributes&EMemoryNotOwned)
 		MM::MemoryRemovePages(iMemoryObject, index, count, 0);
 	else
@@ -511,7 +511,7 @@ TInt DMemModelChunk::AdjustDoubleEnded(TInt aBottom, TInt aTop)
 	}
 
 
-TInt DMemModelChunk::CheckRegion(TInt& aOffset, TInt& aSize)
+TInt DMemModelChunk::CheckRegion(TChunkSize& aOffset, TChunkSize& aSize)
 	{
 	if((iAttributes & (EDoubleEnded|EDisconnected))!=EDisconnected)
 		return KErrGeneral;
@@ -520,22 +520,20 @@ TInt DMemModelChunk::CheckRegion(TInt& aOffset, TInt& aSize)
 	if(aSize==0)
 		return KErrNone;
 
-	TUint end = MM::RoundToPageSize(aOffset+aSize);
-	if(end>TUint(iMaxSize))
+	if(aOffset>iMaxSize || aSize>iMaxSize-aOffset)
 		return KErrArgument;
-	aOffset &= ~KPageMask;
+	TChunkSize end = MM::RoundToPageSize(aOffset+aSize);
+	aOffset &= ~(TChunkSize)KPageMask;
 	aSize = end-aOffset;
-	if(end<=TUint(aOffset))
-		return KErrArgument;
 
 	return 1;
 	}
 
 
 #if defined(__SYMBIAN_LP64__)
-TInt DMemModelChunk::Commit(TInt aOffset, TInt aSize, TCommitType aCommitType, TPhysAddr* aExtraArg)
+TInt DMemModelChunk::Commit(TChunkSize aOffset, TChunkSize aSize, TCommitType aCommitType, TPhysAddr* aExtraArg)
 #else
-TInt DMemModelChunk::Commit(TInt aOffset, TInt aSize, TCommitType aCommitType, TUint32* aExtraArg)
+TInt DMemModelChunk::Commit(TChunkSize aOffset, TChunkSize aSize, TCommitType aCommitType, TUint32* aExtraArg)
 #endif
 	{
 	__KTRACE_OPT(KMMU,Kern::Printf("DMemModelChunk::Commit %x+%x type=%d extra=%08x",aOffset,aSize,aCommitType,aExtraArg));
@@ -545,8 +543,8 @@ TInt DMemModelChunk::Commit(TInt aOffset, TInt aSize, TCommitType aCommitType, T
 		return r;
 
 	MM::MemoryLock(iMemoryObject);
-	TInt i=aOffset>>KPageShift;
-	TInt n=aSize>>KPageShift;
+	TInt i=(TInt)(aOffset>>KPageShift);
+	TInt n=(TInt)(aSize>>KPageShift);
 	if (iPageBitMap->NotFree(i,n))
 		r=KErrAlreadyExists;
 	else
@@ -571,10 +569,14 @@ TInt DMemModelChunk::Allocate(TInt aSize, TInt aGuard, TInt aAlign)
 	__NK_ASSERT_DEBUG(aAlign==0);
 	(void)aAlign;
 
-	TInt dummyOffset = 0;
-	TInt r = CheckRegion(dummyOffset,aSize);
+	TChunkSize dummyOffset = 0;
+	TChunkSize size = aSize;
+	TInt r = CheckRegion(dummyOffset,size);
 	if(r<=0)
 		return r;
+	if(iMaxSize>KMaxTInt)
+		return KErrNotSupported;	// the offset is the result: it has to fit
+	aSize = (TInt)size;
 
 	MM::MemoryLock(iMemoryObject);
 	TInt n=aSize>>KPageShift;
@@ -599,7 +601,7 @@ TInt DMemModelChunk::Allocate(TInt aSize, TInt aGuard, TInt aAlign)
 	}
 
 
-TInt DMemModelChunk::Decommit(TInt aOffset, TInt aSize)
+TInt DMemModelChunk::Decommit(TChunkSize aOffset, TChunkSize aSize)
 	{
 	__KTRACE_OPT(KMMU,Kern::Printf("DMemModelChunk::Decommit %x+%x",aOffset,aSize));
 	TInt r = CheckRegion(aOffset,aSize);
@@ -608,13 +610,13 @@ TInt DMemModelChunk::Decommit(TInt aOffset, TInt aSize)
 
 	MM::MemoryLock(iMemoryObject);
 
-	TInt i=aOffset>>KPageShift;
-	TInt n=aSize>>KPageShift;
+	TInt i=(TInt)(aOffset>>KPageShift);
+	TInt n=(TInt)(aSize>>KPageShift);
 	__KTRACE_OPT(KMMU,Kern::Printf("Calling SelectiveFree(%d,%d)",i,n));
 
 	TUint oldAvail = iPageBitMap->iAvail;
 	iPageBitMap->SelectiveFree(i,n);	// free those positions which are actually allocated
-	TUint oldSize = iSize;
+	TChunkSize oldSize = iSize;
 
 	DoDecommit(aOffset,aSize);
 
@@ -622,7 +624,7 @@ TInt DMemModelChunk::Decommit(TInt aOffset, TInt aSize)
 	// will have been unmapped but not removed from the bit map as DoDecommit() only 
 	// decommits the mapped pages.
 	TUint actualFreedPages = iPageBitMap->iAvail - oldAvail;
-	iSize = oldSize - (actualFreedPages << KPageShift);
+	iSize = oldSize - ((TChunkSize)actualFreedPages << KPageShift);
 
 	MM::MemoryUnlock(iMemoryObject);
 
@@ -632,7 +634,7 @@ TInt DMemModelChunk::Decommit(TInt aOffset, TInt aSize)
 	}
 
 
-TInt DMemModelChunk::Unlock(TInt aOffset, TInt aSize)
+TInt DMemModelChunk::Unlock(TChunkSize aOffset, TChunkSize aSize)
 	{
 	__KTRACE_OPT(KMMU,Kern::Printf("DMemModelChunk::Unlock %x+%x",aOffset,aSize));
 	if(!(iAttributes&ECache))
@@ -643,8 +645,8 @@ TInt DMemModelChunk::Unlock(TInt aOffset, TInt aSize)
 
 	MM::MemoryLock(iMemoryObject);
 
-	TInt i=aOffset>>KPageShift;
-	TInt n=aSize>>KPageShift;
+	TInt i=(TInt)(aOffset>>KPageShift);
+	TInt n=(TInt)(aSize>>KPageShift);
 	if(iPageBitMap->NotAllocated(i,n))
 		r = KErrNotFound;
 	else
@@ -656,7 +658,7 @@ TInt DMemModelChunk::Unlock(TInt aOffset, TInt aSize)
 	}
 
 
-TInt DMemModelChunk::Lock(TInt aOffset, TInt aSize)
+TInt DMemModelChunk::Lock(TChunkSize aOffset, TChunkSize aSize)
 	{
 	__KTRACE_OPT(KMMU,Kern::Printf("DMemModelChunk::Lock %x+%x",aOffset,aSize));
 	if(!(iAttributes&ECache))

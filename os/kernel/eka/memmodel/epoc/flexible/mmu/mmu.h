@@ -2064,6 +2064,13 @@ public:
 	// utils, implemented in CPU-specific code...
 	static TPde* PageDirectory(TInt aOsAsid);
 	static TPde* PageDirectoryEntry(TInt aOsAsid, TLinAddr aAddress);
+	static TPde* LargePageDirectoryEntry(TInt aOsAsid, TLinAddr aAddress);	// in the region KUserLargeBase..KUserLargeEnd (mpdalloc.cpp)
+
+	/** The entry after aPde, which belongs to aAddress. Only the directories of the large region are not in one piece. */
+	static FORCE_INLINE TPde* NextPde(TPde* aPde, TInt aOsAsid, TLinAddr aAddress)
+		{
+		return TLinAddr(aPde+1)&KPageMask ? aPde+1 : PageDirectoryEntry(aOsAsid,(aAddress&~KChunkMask)+KChunkSize);
+		}
 	static TPhysAddr PdePhysAddr(TPde aPde);
 	static TPhysAddr PtePhysAddr(TPte aPte, TUint aPteIndex);
 	static TPte* PageTableFromPde(TPde aPde);

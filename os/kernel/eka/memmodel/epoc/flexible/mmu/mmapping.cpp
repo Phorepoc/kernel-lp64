@@ -33,7 +33,7 @@ DMemoryMapping::DMemoryMapping(TUint aType)
 	}
 
 
-TInt DMemoryMapping::Construct(TMemoryAttributes aAttributes, TMappingCreateFlags aFlags, TInt aOsAsid, TLinAddr aAddr, TUint aSize, TLinAddr aColourOffset)
+TInt DMemoryMapping::Construct(TMemoryAttributes aAttributes, TMappingCreateFlags aFlags, TInt aOsAsid, TLinAddr aAddr, TSizeT aSize, TLinAddr aColourOffset)
 	{
 	TRACE(("DMemoryMapping[0x%08x]::Construct(0x%x,0x%x,%d,0x%08x,0x%08x,0x%08x)",this,(TUint32&)aAttributes,aFlags,aOsAsid,aAddr,aSize,aColourOffset));
 
@@ -111,10 +111,16 @@ TInt DMemoryMapping::Map(DMemoryObject* aMemory, TUint aIndex, TUint aCount, TMa
 		}
 
 	TLinAddr base = iAllocatedLinAddrAndOsAsid & ~KPageMask;
-	TLinAddr top = base + (aCount << KPageShift);
+	TLinAddr top = base + ((TLinAddr)aCount << KPageShift);
 
 	// check user/supervisor memory partitioning...
-	if (aPermissions & EUser)
+	const TBool large = IsLargeAddress(base);
+	if (large)
+		{
+		if (!(aPermissions & EUser) || top > KUserLargeEnd)
+			return KErrAccessDenied;
+		}
+	else if (aPermissions & EUser)
 		{
 		if (base > KUserMemoryLimit || top > KUserMemoryLimit)
 			return KErrAccessDenied;
@@ -126,11 +132,11 @@ TInt DMemoryMapping::Map(DMemoryObject* aMemory, TUint aIndex, TUint aCount, TMa
 		}
 
 	// check that mapping doesn't straddle KUserMemoryLimit or KGlobalMemoryBase ...
-	__NK_ASSERT_DEBUG((base < KUserMemoryLimit) == (top <= KUserMemoryLimit));
-	__NK_ASSERT_DEBUG((base < KGlobalMemoryBase) == (top <= KGlobalMemoryBase));
+	__NK_ASSERT_DEBUG(large || (base < KUserMemoryLimit) == (top <= KUserMemoryLimit));
+	__NK_ASSERT_DEBUG(large || (base < KGlobalMemoryBase) == (top <= KGlobalMemoryBase));
 
 	// check that only global memory is mapped into the kernel process
-	TBool global = base >= KGlobalMemoryBase;
+	TBool global = base >= KGlobalMemoryBase && !large;
 	__NK_ASSERT_DEBUG(global || (iAllocatedLinAddrAndOsAsid & KPageMask) != KKernelOsAsid);
 
 	// setup attributes...
@@ -139,7 +145,7 @@ TInt DMemoryMapping::Map(DMemoryObject* aMemory, TUint aIndex, TUint aCount, TMa
 
 	// setup base address... 
 	TUint colourOffset = ((aIndex&KPageColourMask)<<KPageShift);
-	if(colourOffset+aCount*KPageSize > iAllocatedSize)
+	if(colourOffset+(TSizeT)aCount*KPageSize > iAllocatedSize)
 		return KErrTooBig;
 	__NK_ASSERT_DEBUG(!iLinAddrAndOsAsid || ((iLinAddrAndOsAsid^iAllocatedLinAddrAndOsAsid)&~(KPageColourMask<<KPageShift))==0); // new, OR, only differ in page colour
 	iLinAddrAndOsAsid = iAllocatedLinAddrAndOsAsid+colourOffset;
@@ -163,7 +169,7 @@ void DMemoryMapping::Unmap()
 	}
 
 
-TInt DMemoryMapping::AllocateVirtualMemory(TMappingCreateFlags aFlags, TInt aOsAsid, TLinAddr aAddr, TUint aSize, TLinAddr aColourOffset)
+TInt DMemoryMapping::AllocateVirtualMemory(TMappingCreateFlags aFlags, TInt aOsAsid, TLinAddr aAddr, TSizeT aSize, TLinAddr aColourOffset)
 	{
 	TRACE(("DMemoryMapping[0x%08x]::AllocateVirtualMemory(0x%x,%d,0x%08x,0x%08x,0x%08x)",this,aFlags,aOsAsid,aAddr,aSize,aColourOffset));
 	__NK_ASSERT_DEBUG((aAddr&KPageMask)==0);
@@ -180,7 +186,7 @@ TInt DMemoryMapping::AllocateVirtualMemory(TMappingCreateFlags aFlags, TInt aOsA
 	TInt r;
 	TUint colourOffset = aColourOffset&(KPageColourMask<<KPageShift);
 	TLinAddr addr;
-	TUint size;
+	TSizeT size;
 	if(aFlags&(EMappingCreateFixedVirtual|EMappingCreateAdoptVirtual))
 		{
 		// just use the supplied virtual address...
@@ -203,7 +209,7 @@ TInt DMemoryMapping::AllocateVirtualMemory(TMappingCreateFlags aFlags, TInt aOsA
 			}
 
 		// adjust for colour...
-		TUint allocSize = aSize+colourOffset;
+		TSizeT allocSize = aSize+colourOffset;
 #if defined(__SYMBIAN_LP64__)
 		TLinAddr allocAddr = aAddr;
 #else
@@ -283,7 +289,8 @@ TInt DCoarseMapping::DoMap()
 	__NK_ASSERT_DEBUG(((iStartIndex|iSizeInPages)&(KChunkMask>>KPageShift))==0); // be extra paranoid about alignment
 
 	MmuLock::Lock();
-	TPde* pPde = Mmu::PageDirectoryEntry(OsAsid(),Base());
+	TLinAddr addr = Base();
+	TPde* pPde = Mmu::PageDirectoryEntry(OsAsid(),addr);
 	DCoarseMemory* memory = (DCoarseMemory*)Memory(true); // safe because we're called from code which has added mapping to memory
 	
 	TUint flash = 0;
@@ -320,7 +327,8 @@ TInt DCoarseMapping::DoMap()
 			SinglePdeUpdated(pPde);
 			flash += 3; // increase flash rate because we've done quite a bit more work
 			}
-		++pPde;
+		pPde = Mmu::NextPde(pPde,OsAsid(),addr);
+		addr += KChunkSize;
 		++chunk;
 		}
 	MmuLock::Unlock();
@@ -341,8 +349,9 @@ void DCoarseMapping::DoUnmap()
 	{
 	TRACE(("DCoarseMapping[0x%08x]::DoUnmap()", this));
 	MmuLock::Lock();
-	TPde* pPde = Mmu::PageDirectoryEntry(OsAsid(),Base());
-	TPde* pPdeEnd = pPde+(iSizeInPages>>(KChunkShift-KPageShift));
+	TLinAddr addr = Base();
+	TPde* pPde = Mmu::PageDirectoryEntry(OsAsid(),addr);
+	TUint count = iSizeInPages>>(KChunkShift-KPageShift);
 	TUint flash = 0;
 	do
 		{
@@ -351,9 +360,10 @@ void DCoarseMapping::DoUnmap()
 		TRACE2(("!PDE %x=%x",pPde,pde));
 		*pPde = pde;
 		SinglePdeUpdated(pPde);
-		++pPde;
+		pPde = Mmu::NextPde(pPde,OsAsid(),addr);
+		addr += KChunkSize;
 		}
-	while(pPde<pPdeEnd);
+	while(--count);
 	MmuLock::Unlock();
 
 	InvalidateTLBForAsid(OsAsid());
@@ -411,7 +421,7 @@ TBool DCoarseMapping::MovingPageIn(TPhysAddr& aPageArrayPtr, TUint aIndex)
 	TBool success = memory->MovingPageIn(this, aPageArrayPtr, aIndex);
 	if (success)
 		{
-		TLinAddr addr = Base() + (aIndex - iStartIndex) * KPageSize;
+		TLinAddr addr = Base() + (TLinAddr)(aIndex - iStartIndex)*KPageSize;
 		InvalidateTLBForPage(addr);
 		}
 	return success;
@@ -564,7 +574,7 @@ TPte* DFineMapping::GetOrAllocatePageTable(TLinAddr aAddr, TPinArgs& aPinArgs)
 	}
 
 
-TInt DFineMapping::AllocateVirtualMemory(TMappingCreateFlags aFlags, TInt aOsAsid, TLinAddr aAddr, TUint aSize, TLinAddr aColourOffset)
+TInt DFineMapping::AllocateVirtualMemory(TMappingCreateFlags aFlags, TInt aOsAsid, TLinAddr aAddr, TSizeT aSize, TLinAddr aColourOffset)
 	{
 	TInt r = DMemoryMapping::AllocateVirtualMemory(aFlags,aOsAsid,aAddr,aSize,aColourOffset);
 	if(r==KErrNone && (Flags()&EPermanentPageTables))
@@ -720,7 +730,7 @@ void DFineMapping::RemapPage(TPhysAddr& aPageArray, TUint aIndex, TUint aMapInst
 	__NK_ASSERT_DEBUG(aIndex >= iStartIndex);
 	__NK_ASSERT_DEBUG(aIndex < iStartIndex + iSizeInPages);
 
-	TLinAddr addr = Base() + ((aIndex - iStartIndex) << KPageShift);
+	TLinAddr addr = Base() + ((TLinAddr)(aIndex - iStartIndex) << KPageShift);
 	TUint pteIndex = (addr >> KPageShift) & (KChunkMask >> KPageShift);
 
 	// get address of page table...
@@ -759,7 +769,7 @@ TInt DFineMapping::MapPages(RPageArray::TIter aPages, TUint aMapInstanceCount)
 	__NK_ASSERT_DEBUG(aPages.Index()>=iStartIndex);
 	__NK_ASSERT_DEBUG(aPages.IndexEnd()-iStartIndex<=iSizeInPages);
 
-	TLinAddr addr = Base()+(aPages.Index()-iStartIndex)*KPageSize;
+	TLinAddr addr = Base()+(TLinAddr)(aPages.Index()-iStartIndex)*KPageSize;
 	for(;;)
 		{
 		TUint pteIndex = (addr>>KPageShift)&(KChunkMask>>KPageShift);
@@ -829,7 +839,7 @@ void DFineMapping::UnmapPages(RPageArray::TIter aPages, TUint aMapInstanceCount)
 
 	__NK_ASSERT_DEBUG(aPages.Count());
 
-	TLinAddr addr = Base()+(aPages.Index()-iStartIndex)*KPageSize;
+	TLinAddr addr = Base()+(TLinAddr)(aPages.Index()-iStartIndex)*KPageSize;
 #ifndef COARSE_GRAINED_TLB_MAINTENANCE
 	TLinAddr startAddr = addr;
 #endif
@@ -900,7 +910,7 @@ void DFineMapping::RestrictPagesNA(RPageArray::TIter aPages, TUint aMapInstanceC
 
 	__NK_ASSERT_DEBUG(aPages.Count());
 
-	TLinAddr addr = Base()+(aPages.Index()-iStartIndex)*KPageSize;
+	TLinAddr addr = Base()+(TLinAddr)(aPages.Index()-iStartIndex)*KPageSize;
 #ifndef COARSE_GRAINED_TLB_MAINTENANCE
 	TLinAddr startAddr = addr;
 #endif
@@ -964,7 +974,7 @@ TInt DFineMapping::PageIn(RPageArray::TIter aPages, TPinArgs& aPinArgs, TUint aM
 
 	TInt r = KErrNone;
 
-	TLinAddr addr = Base()+(aPages.Index()-iStartIndex)*KPageSize;
+	TLinAddr addr = Base()+(TLinAddr)(aPages.Index()-iStartIndex)*KPageSize;
 #ifndef COARSE_GRAINED_TLB_MAINTENANCE
 	TLinAddr startAddr = addr;
 #endif
@@ -1061,7 +1071,7 @@ TBool DFineMapping::MovingPageIn(TPhysAddr& aPageArrayPtr, TUint aIndex)
 	__NK_ASSERT_DEBUG(IsAttached());
 	__NK_ASSERT_DEBUG(!BeingDetached());
 
-	TLinAddr addr = Base() + (aIndex - iStartIndex) * KPageSize;
+	TLinAddr addr = Base() + (TLinAddr)(aIndex - iStartIndex)*KPageSize;
 	TUint pteIndex = (addr >> KPageShift) & (KChunkMask >> KPageShift);
 
 	// get address of page table...
@@ -1163,7 +1173,7 @@ void DFineMapping::DoUnmap()
 		if(!count)
 			break;
 		if(!(addr&KChunkMask))
-			++pPde;
+			pPde = Mmu::NextPde(pPde,OsAsid(),addr-KChunkSize);
 		}
 
 #ifdef COARSE_GRAINED_TLB_MAINTENANCE
@@ -1186,25 +1196,22 @@ TInt DFineMapping::AllocatePermanentPageTables()
 
 	TLinAddr addr = iAllocatedLinAddrAndOsAsid&~KPageMask;
 	TInt osAsid = iAllocatedLinAddrAndOsAsid&KPageMask;
-	TPde* pStartPde = Mmu::PageDirectoryEntry(osAsid,addr);
-	TPde* pEndPde = Mmu::PageDirectoryEntry(osAsid,addr+iAllocatedSize-1);
-	TPde* pPde = pStartPde;
+	const TUint count = (TUint)(((addr&KChunkMask)+iAllocatedSize+KChunkMask)>>KChunkShift);
 
-	while(pPde<=pEndPde)
+	for(TUint i = 0; i<count; ++i)
 		{
 		MmuLock::Lock();
-		TPte* pPte = AllocatePageTable(addr,pPde,true);
+		TPte* pPte = AllocatePageTable(addr,Mmu::PageDirectoryEntry(osAsid,addr),true);
 		if(!pPte)
 			{
 			// out of memory...
 			MmuLock::Unlock();
-			FreePermanentPageTables(pStartPde,pPde-1);
+			FreePermanentPageTables(osAsid,iAllocatedLinAddrAndOsAsid&~KPageMask,i);
 			return KErrNoMemory;
 			}
 		MmuLock::Unlock();
 
 		addr += KChunkSize;
-		++pPde;
 		}
 
 	TRACE2(("DFineMapping[0x%08x]::AllocatePermanentPageTables() done",this));
@@ -1213,16 +1220,16 @@ TInt DFineMapping::AllocatePermanentPageTables()
 	}
 
 
-void DFineMapping::FreePermanentPageTables(TPde* aFirstPde, TPde* aLastPde)
+void DFineMapping::FreePermanentPageTables(TInt aOsAsid, TLinAddr aAddr, TUint aCount)
 	{
 	Flags() &= ~DMemoryMapping::EPageTablesAllocated;
 
 	MmuLock::Lock();
 
 	TUint flash = 0;
-	TPde* pPde = aFirstPde;
-	while(pPde<=aLastPde)
+	for(; aCount; --aCount, aAddr+=KChunkSize)
 		{
+		TPde* pPde = Mmu::PageDirectoryEntry(aOsAsid,aAddr);
 		TPte* pPte = Mmu::PageTableFromPde(*pPde);
 		__NK_ASSERT_DEBUG(pPte);
 		SPageTableInfo* pti = SPageTableInfo::FromPtPtr(pPte);
@@ -1238,8 +1245,6 @@ void DFineMapping::FreePermanentPageTables(TPde* aFirstPde, TPde* aLastPde)
 			FreePageTable(pPde);
 			MmuLock::Lock();
 			}
-
-		++pPde;
 		}
 
 	MmuLock::Unlock();
@@ -1255,9 +1260,7 @@ void DFineMapping::FreePermanentPageTables()
 
 	TLinAddr addr = iAllocatedLinAddrAndOsAsid&~KPageMask;
 	TInt osAsid = iAllocatedLinAddrAndOsAsid&KPageMask;
-	TPde* pPde = Mmu::PageDirectoryEntry(osAsid,addr);
-	TPde* pEndPde = Mmu::PageDirectoryEntry(osAsid,addr+iAllocatedSize-1);
-	FreePermanentPageTables(pPde,pEndPde);
+	FreePermanentPageTables(osAsid,addr,(TUint)(((addr&KChunkMask)+iAllocatedSize+KChunkMask)>>KChunkShift));
 	}
 
 
@@ -1313,7 +1316,7 @@ TInt DKernelPinMapping::MapAndPin(DMemoryObject* aMemory, TUint aIndex, TUint aC
 											EMappingCreateDefault, 
 											KKernelOsAsid, 
 											0, 
-											aCount << KPageShift, 
+											(TSizeT)aCount << KPageShift, 
 											0);
 		if (r != KErrNone)
 			return r;

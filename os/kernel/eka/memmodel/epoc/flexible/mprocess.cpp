@@ -220,6 +220,8 @@ TInt DMemModelProcess::DoCreate(TBool aKernelProcess, TProcessCreateInfo& aInfo)
 			{
 			iOsAsid = r;
 			r = KErrNone;
+			if (iAttributes & ESop64)
+				MM::AddressSpaceSmallOnly(iOsAsid);	// no address above 4 GB for it
 			}
 		}
 	if (r == KErrNone)
@@ -592,10 +594,10 @@ DChunk* DThread::OpenSharedChunk(const TAny* aAddress, TBool aWrite, TInt& aOffs
 	if(list)
 		{
 		// search list...
-		TUint offset;
+		TSizeT offset;
 		chunk = (DMemModelChunk*)list->Find((TLinAddr)aAddress,offset);
-		if(chunk && offset<TUint(chunk->iMaxSize) && chunk->Open()==KErrNone)
-			aOffset = offset; // chunk found and opened successfully
+		if(chunk && offset<(TSizeT)chunk->iMaxSize && chunk->Open()==KErrNone)
+			aOffset = (TInt)offset; // chunk found and opened successfully
 		else
 			chunk = 0; // failed
 		}

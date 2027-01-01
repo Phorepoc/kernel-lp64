@@ -1377,6 +1377,13 @@ enum TChunkType
 /********************************************
  * Chunk creation info block
  ********************************************/
+/** A size in a chunk, or an offset. On LP64 a chunk of a program can be larger than 2 GB (TChunkCreate::EMaxSizeInPages). */
+#if defined(__SYMBIAN_LP64__)
+typedef TInt64 TChunkSize;
+#else
+typedef TInt TChunkSize;
+#endif
+
 struct SChunkCreateInfo
 	{
 	enum {EAdjust=1, EAdd=2};	// iOperations
@@ -1387,7 +1394,7 @@ struct SChunkCreateInfo
 	TUint iOperations;
 	TLinAddr iRunAddress;
 	TChunkType iType;
-	TInt iMaxSize;
+	TChunkSize iMaxSize;
 	TInt iInitialBottom;
 	TInt iInitialTop;
 	TInt iPreallocated;
@@ -1453,13 +1460,13 @@ public:
 	DChunk();
 	~DChunk();
 	TInt Create(SChunkCreateInfo& aInfo);
-	inline TInt Size() const {return iSize;}
-	inline TInt MaxSize() const {return iMaxSize;}
+	inline TInt Size() const {return iSize>KMaxTInt ? KMaxTInt : (TInt)iSize;}
+	inline TInt MaxSize() const {return iMaxSize>KMaxTInt ? KMaxTInt : (TInt)iMaxSize;}
 #ifndef __MEMMODEL_FLEXIBLE__
 	inline TUint8 *Base() const {return iBase;}
 #endif
 	inline TInt Bottom() const {return iStartPos;}
-	inline TInt Top() const {return iStartPos+iSize;}
+	inline TInt Top() const {return iStartPos+Size();}
 	inline DProcess* OwningProcess() const {return iOwningProcess;}
 protected:
 	virtual void SetPaging(TUint aCreateAtt);
@@ -1470,14 +1477,14 @@ public:
 	virtual TInt AdjustDoubleEnded(TInt aBottom, TInt aTop)=0;
 	virtual TInt CheckAccess()=0;
 #if defined(__SYMBIAN_LP64__)
-	virtual TInt Commit(TInt aOffset, TInt aSize, TCommitType aCommitType=DChunk::ECommitDiscontiguous, TPhysAddr* aExtraArg=0)=0;
+	virtual TInt Commit(TChunkSize aOffset, TChunkSize aSize, TCommitType aCommitType=DChunk::ECommitDiscontiguous, TPhysAddr* aExtraArg=0)=0;
 #else
-	virtual TInt Commit(TInt aOffset, TInt aSize, TCommitType aCommitType=DChunk::ECommitDiscontiguous, TUint32* aExtraArg=0)=0;
+	virtual TInt Commit(TChunkSize aOffset, TChunkSize aSize, TCommitType aCommitType=DChunk::ECommitDiscontiguous, TUint32* aExtraArg=0)=0;
 #endif
 	virtual TInt Allocate(TInt aSize, TInt aGuard=0, TInt aAlign=0)=0;
-	virtual TInt Decommit(TInt aOffset, TInt aSize)=0;
-	virtual TInt Lock(TInt aOffset, TInt aSize)=0;
-	virtual TInt Unlock(TInt aOffset, TInt aSize)=0;
+	virtual TInt Decommit(TChunkSize aOffset, TChunkSize aSize)=0;
+	virtual TInt Lock(TChunkSize aOffset, TChunkSize aSize)=0;
+	virtual TInt Unlock(TChunkSize aOffset, TChunkSize aSize)=0;
 	virtual TInt Address(TInt aOffset, TInt aSize, TLinAddr& aKernelAddress)=0;
 #if defined(__SYMBIAN_LP64__)
 	virtual TInt PhysicalAddress(TInt aOffset, TInt aSize, TLinAddr& aKernelAddress, TPhysAddr& aPhysicalAddress, TPhysAddr* aPhysicalPageList=NULL)=0;
@@ -1489,8 +1496,8 @@ public:
 	virtual TUint8* Base(DProcess* aProcess)=0;
 public:
 	DProcess* iOwningProcess;	// NULL for global chunks
-	TInt iSize;					// always the committed size (i.e. gaps not included)
-	TInt iMaxSize;
+	TChunkSize iSize;			// always the committed size (i.e. gaps not included)
+	TChunkSize iMaxSize;
 #ifndef __MEMMODEL_FLEXIBLE__
 	TUint8* iBase;
 #else

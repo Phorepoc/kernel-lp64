@@ -784,7 +784,7 @@ void DCoarseMemory::DPageTables::AssignPageTable(TUint aChunkIndex, TPte* aPageT
 		if(start<size && !mapping->BeingDetached())
 			{
 			// page table is used by this mapping, so set PDE...
-			TLinAddr linAddrAndOsAsid = mapping->LinAddrAndOsAsid()+start*KPageSize;
+			TLinAddr linAddrAndOsAsid = mapping->LinAddrAndOsAsid()+(TLinAddr)start*KPageSize;
 			TPde* pPde = Mmu::PageDirectoryEntry(linAddrAndOsAsid&KPageMask,linAddrAndOsAsid);
 			TPde pde = ptPhys|mapping->BlankPde();
 #ifdef	__USER_MEMORY_GUARDS_ENABLED__
@@ -902,7 +902,7 @@ void DCoarseMemory::DPageTables::UnassignPageTable(TUint aChunkIndex)
 		if(start<size)
 			{
 			// page table is used by this mapping, so clear PDE...
-			TLinAddr linAddrAndOsAsid = mapping->LinAddrAndOsAsid()+start*KPageSize;
+			TLinAddr linAddrAndOsAsid = mapping->LinAddrAndOsAsid()+(TLinAddr)start*KPageSize;
 			TPde* pPde = Mmu::PageDirectoryEntry(linAddrAndOsAsid&KPageMask,linAddrAndOsAsid);
 			TPde pde = KPdeUnallocatedEntry;
 			TRACE2(("!PDE %x=%x",pPde,pde));
@@ -1312,8 +1312,8 @@ void DCoarseMemory::DPageTables::FlushTLB(TUint aStartIndex, TUint aEndIndex)
 			// flush TLB for pages in the mapping...
 			TUint size = end-start;
 			start -= mapping->iStartIndex;
-			TLinAddr addr = mapping->LinAddrAndOsAsid()+start*KPageSize;
-			TLinAddr endAddr = addr+size*KPageSize;
+			TLinAddr addr = mapping->LinAddrAndOsAsid()+(TLinAddr)start*KPageSize;
+			TLinAddr endAddr = addr+(TLinAddr)size*KPageSize;
 			iMappings.Unlock();
 			do
 				{
@@ -1545,8 +1545,8 @@ TInt DCoarseMemory::PageIn(DCoarseMapping* aMapping, RPageArray::TIter aPages, T
 	MmuLock::Unlock();
 
 #ifndef COARSE_GRAINED_TLB_MAINTENANCE
-	TLinAddr startAddr = aMapping->Base()+(aPages.Index()-aMapping->iStartIndex)*KPageSize;
-	TLinAddr endAddr = startAddr+aPages.Count()*KPageSize;
+	TLinAddr startAddr = aMapping->Base()+(TLinAddr)(aPages.Index()-aMapping->iStartIndex)*KPageSize;
+	TLinAddr endAddr = startAddr+(TLinAddr)aPages.Count()*KPageSize;
 #endif
 
 	TInt r = tables->PageIn(aPages, aPinArgs, aMapping, aMapInstanceCount);

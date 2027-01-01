@@ -2401,7 +2401,7 @@ TInt DPager::FlushRegion(DMemModelProcess* aProcess, TLinAddr aStartAddress, TUi
 
 	// find mapping
 	NKern::ThreadEnterCS();
-	TUint offsetInMapping;
+	TSizeT offsetInMapping;
 	TUint mapInstanceCount;
 	DMemoryMapping* mapping = MM::FindMappingInProcess(aProcess, aStartAddress, aSize,
 													   offsetInMapping, mapInstanceCount);
@@ -2527,7 +2527,7 @@ TInt TestPageState(TLinAddr aAddr)
 
 	NKern::ThreadEnterCS();
 
-	TUint offsetInMapping;
+	TSizeT offsetInMapping;
 	TUint mapInstanceCount;
 	DMemoryMapping* mapping = MM::FindMappingInAddressSpace(osAsid, aAddr, 1, offsetInMapping, mapInstanceCount);
 
@@ -3283,7 +3283,7 @@ EXPORT_C TInt DDemandPagingLock::Lock(DThread* aThread, TLinAddr aStart, TInt aS
 	NKern::ThreadEnterCS();
 
 	// find mapping which covers the specified region...
-	TUint offsetInMapping;
+	TSizeT offsetInMapping;
 	TUint mapInstanceCount;
 	DMemoryMapping* mapping = MM::FindMappingInThread((DMemModelThread*)aThread, aStart, aSize, offsetInMapping, mapInstanceCount);
 	if(!mapping)

@@ -2582,6 +2582,9 @@ TInt WaitForIdle(TInt aTimeoutMilliseconds)
 	return KErrNone;
 	}
 
+extern "C" TUint64 Lp64FreeRamInBytes();	// mmu.cpp
+extern TUint64 Lp64MaxFreeRam;
+
 TInt K::KernelHal(TInt aFunction, TAny* a1, TAny* a2)
 	{
 	(void)a2;
@@ -2590,8 +2593,9 @@ TInt K::KernelHal(TInt aFunction, TAny* a1, TAny* a2)
 		{
 		case EKernelHalMemoryInfo:
 			{
-			TMemoryInfoV1Buf infoBuf;
-			TMemoryInfoV1& info=infoBuf();
+			TMemoryInfoV2Buf infoBuf;	// (a caller with the shorter TMemoryInfoV1 gets that part: Kern::InfoCopy)
+			TMemoryInfoV2& info=infoBuf();
+			memclr(&info, sizeof(info));
 			{	// LP64: iTotalRamSize is 64-bit (RAM above 2 GB); the HAL's TInt bytes saturate at the last page below
 				// 2 GB, as Kern::FreeRamInBytes -- a plain assignment wrapped negative (3 GB phone: FBSERV's
 				// UserHeap::ChunkHeap(min, Min(EMemoryRAM, ...)) got max < min -> USER 41, boot 3470)
@@ -2603,6 +2607,9 @@ TInt K::KernelHal(TInt aFunction, TAny* a1, TAny* a2)
 			info.iMaxFreeRamInBytes=K::MaxFreeRam;
 			NKern::LockSystem();
 			info.iFreeRamInBytes=Kern::FreeRamInBytes();
+			info.iTotalRam = TheSuperPage().iTotalRamSize;
+			info.iFreeRam = Lp64FreeRamInBytes();
+			info.iMaxFreeRam = Lp64MaxFreeRam;
 			if (TheCurrentThread->iOwningProcess->iAttributes & DProcess::ESop64)
 				{	// PHOREPOC SoP64: a 32-bit app sees a phone of its era (512 MB RAM, at most 200 MB free). Engines size their
 				// heaps from these: Marmalade (NFS Shift) took a game heap from ~1 GB free, past its 256 MB heap max -> "Memory is full"
@@ -2610,6 +2617,9 @@ TInt K::KernelHal(TInt aFunction, TAny* a1, TAny* a2)
 				if (info.iTotalRamInBytes > KSop64TotalRam) info.iTotalRamInBytes = KSop64TotalRam;
 				if (info.iFreeRamInBytes > KSop64MaxFreeRam) info.iFreeRamInBytes = KSop64MaxFreeRam;
 				if (info.iMaxFreeRamInBytes > KSop64TotalRam) info.iMaxFreeRamInBytes = KSop64TotalRam;
+				info.iTotalRam = info.iTotalRamInBytes;
+				info.iFreeRam = info.iFreeRamInBytes;
+				info.iMaxFreeRam = info.iMaxFreeRamInBytes;
 				}
 			info.iInternalDiskRamInBytes=TheSuperPage().iRamDriveSize;
 			NKern::UnlockSystem();

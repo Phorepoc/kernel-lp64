@@ -837,6 +837,16 @@ TInt ExecHandler::ChunkCreate(TOwnerType aType, const TDesC8* aName, TChunkCreat
 	info.iRunAddress=0;
 	info.iType=(uinfo.iAtt & TChunkCreate::ECode) ? EUserSelfModCode : EUserData;
 	info.iMaxSize=uinfo.iMaxSize;
+#if defined(__SYMBIAN_LP64__)
+	if (uinfo.iAtt & TChunkCreate::EMaxSizeInPages)
+		{
+		// larger than iMaxSize can say: a program's own memory, which starts empty
+		if ((uinfo.iAtt & (TChunkCreate::EMappingMask|TChunkCreate::EGlobal|TChunkCreate::ECode))!=TChunkCreate::EDisconnected
+			|| uinfo.iInitialBottom || uinfo.iInitialTop || uinfo.iMaxSize<=0)
+			return KErrArgument;
+		info.iMaxSize=(TChunkSize)uinfo.iMaxSize*Kern::RoundToPageSize(1);
+		}
+#endif
 	info.iInitialBottom=uinfo.iInitialBottom;
 	info.iInitialTop=uinfo.iInitialTop;
 	info.iPreallocated=0;
@@ -873,6 +883,7 @@ TInt ExecHandler::ChunkSetRestrictions(DChunk* aChunk, TUint aRestrictions)
 	return KErrNone;
 	}
 
+
 TInt ExecHandler::ChunkAdjust(DChunk* aChunk, TInt aType, TInt a1, TInt a2)
 	{
 	__KTRACE_OPT(KPROC,Kern::Printf("Exec::ChunkAdjust %O type %d a1=%x a2=%x",aChunk,aType,a1,a2));
@@ -905,6 +916,23 @@ TInt ExecHandler::ChunkAdjust(DChunk* aChunk, TInt aType, TInt a1, TInt a2)
 		case EChunkAllocate:
 			r=aChunk->Allocate(a1);
 			break;
+#if defined(__SYMBIAN_LP64__)
+		case EChunkCommitPages:
+		case EChunkDecommitPages:
+			{
+			const TChunkSize page=Kern::RoundToPageSize(1);
+			if (a1<0 || a2<0)
+				r=KErrArgument;
+			else if (aType==EChunkCommitPages)
+				r=aChunk->Commit(a1*page,a2*page);
+			else
+				r=aChunk->Decommit(a1*page,a2*page);
+			break;
+			}
+		case EChunkPages:
+			r=(TInt)(aChunk->iSize/Kern::RoundToPageSize(1));
+			break;
+#endif
 		case EChunkLock:
 			if(&Kern::CurrentProcess()!=aChunk->iOwningProcess)
 				r = KErrAccessDenied;	

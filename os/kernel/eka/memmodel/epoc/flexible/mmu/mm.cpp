@@ -611,11 +611,11 @@ TInt MM::MappingNew(DMemoryMapping*& aMapping, DMemoryObject* aMemory, TMappingP
 		{
 		// free any virtual address the mapping should have adopted...
 		if(aFlags&EMappingCreateAdoptVirtual)
-			MM::VirtualFree(aOsAsid, aAddr, aCount<<KPageShift);
+			MM::VirtualFree(aOsAsid, aAddr, (TSizeT)aCount<<KPageShift);
 		}
 	else
 		{
-		r = mapping->Construct(aMemory->Attributes(), aFlags, aOsAsid, aAddr, aCount<<KPageShift, aIndex<<KPageShift);
+		r = mapping->Construct(aMemory->Attributes(), aFlags, aOsAsid, aAddr, (TSizeT)aCount<<KPageShift, (TLinAddr)aIndex<<KPageShift);
 		if(r==KErrNone)
 			r = mapping->Map(aMemory, aIndex, aCount, aPermissions);
 		if(r!=KErrNone)
@@ -650,11 +650,11 @@ TInt MM::MappingNew(DMemoryMapping*& aMapping, TUint aCount, TInt aOsAsid, TMapp
 		{
 		// free any virtual address the mapping should have adopted...
 		if(aFlags&EMappingCreateAdoptVirtual)
-			MM::VirtualFree(aOsAsid, aAddr, aCount<<KPageShift);
+			MM::VirtualFree(aOsAsid, aAddr, (TSizeT)aCount<<KPageShift);
 		}
 	else
 		{
-		r = mapping->Construct(EMemoryAttributeStandard, aFlags, aOsAsid, aAddr, aCount<<KPageShift, aColourOffset);
+		r = mapping->Construct(EMemoryAttributeStandard, aFlags, aOsAsid, aAddr, (TSizeT)aCount<<KPageShift, aColourOffset);
 		if(r!=KErrNone)
 			{
 			mapping->Close();
@@ -764,10 +764,10 @@ void MM::MappingClose(DMemoryMapping* aMapping)
 	}
 
 
-DMemoryMapping* MM::FindMappingInThread(DMemModelThread* aThread, TLinAddr aAddr, TUint aSize, 
-										TUint& aOffsetInMapping, TUint& aInstanceCount)
+DMemoryMapping* MM::FindMappingInThread(DMemModelThread* aThread, TLinAddr aAddr, TSizeT aSize, 
+										TSizeT& aOffsetInMapping, TUint& aInstanceCount)
 	{
-	if(aAddr>=KGlobalMemoryBase)
+	if(aAddr>=KGlobalMemoryBase && !IsLargeAddress(aAddr))
 		{
 		// Address in global region, so look it up in kernel's address space...
 		return FindMappingInAddressSpace(KKernelOsAsid, aAddr, aSize, aOffsetInMapping, aInstanceCount);
@@ -789,10 +789,10 @@ DMemoryMapping* MM::FindMappingInThread(DMemModelThread* aThread, TLinAddr aAddr
 	}
 
 
-DMemoryMapping* MM::FindMappingInProcess(DMemModelProcess* aProcess, TLinAddr aAddr, TUint aSize, 
-										 TUint& aOffsetInMapping, TUint& aInstanceCount)
+DMemoryMapping* MM::FindMappingInProcess(DMemModelProcess* aProcess, TLinAddr aAddr, TSizeT aSize, 
+										 TSizeT& aOffsetInMapping, TUint& aInstanceCount)
 	{
-	if(aAddr>=KGlobalMemoryBase)
+	if(aAddr>=KGlobalMemoryBase && !IsLargeAddress(aAddr))
 		{
 		// Address in global region, so look it up in kernel's address space...
 		return MM::FindMappingInAddressSpace(KKernelOsAsid, aAddr, aSize, aOffsetInMapping, aInstanceCount);
@@ -813,8 +813,8 @@ DMemoryMapping* MM::FindMappingInProcess(DMemModelProcess* aProcess, TLinAddr aA
 	}
 
 
-DMemoryMapping* MM::FindMappingInAddressSpace(	TUint aOsAsid, TLinAddr aAddr, TUint aSize, 
-												TUint& aOffsetInMapping, TUint& aInstanceCount)
+DMemoryMapping* MM::FindMappingInAddressSpace(	TUint aOsAsid, TLinAddr aAddr, TSizeT aSize, 
+												TSizeT& aOffsetInMapping, TUint& aInstanceCount)
 	{
 	return AddressSpace[aOsAsid]->FindMapping(aAddr, aSize, aOffsetInMapping, aInstanceCount);
 	}
@@ -831,6 +831,12 @@ TInt MM::AddressSpaceAlloc(TPhysAddr& aPageDirectory)
 	}
 
 
+void MM::AddressSpaceSmallOnly(TInt aOsAsid)
+	{
+	AddressSpace[aOsAsid]->iSmallOnly = ETrue;
+	}
+
+
 void MM::AddressSpaceFree(TUint aOsAsid)
 	{
 	AddressSpace[aOsAsid]->Close();
@@ -843,7 +849,7 @@ void MM::AsyncAddressSpaceFree(TUint aOsAsid)
 	}
 
 
-TInt MM::VirtualAllocCommon(TLinAddr& aLinAddr, TUint aSize, TBool aDemandPaged)
+TInt MM::VirtualAllocCommon(TLinAddr& aLinAddr, TSizeT aSize, TBool aDemandPaged)
 	{
 	TRACE(("MM::VirtualAllocCommon(?,0x%08x,%d)",aSize,aDemandPaged));
 	TUint pdeType = aDemandPaged ? EVirtualSlabTypeDemandPaged : 0;
@@ -853,14 +859,14 @@ TInt MM::VirtualAllocCommon(TLinAddr& aLinAddr, TUint aSize, TBool aDemandPaged)
 	}
 
 
-void MM::VirtualFreeCommon(TLinAddr aLinAddr, TUint aSize)
+void MM::VirtualFreeCommon(TLinAddr aLinAddr, TSizeT aSize)
 	{
 	TRACE(("MM::VirtualFreeCommon(0x%08x,0x%08x)",aLinAddr,aSize));
 	DAddressSpace::FreeUserCommonVirtualMemory(aLinAddr, aSize);
 	}
 
 
-TInt MM::VirtualAlloc(TInt aOsAsid, TLinAddr& aLinAddr, TUint aSize, TBool aDemandPaged)
+TInt MM::VirtualAlloc(TInt aOsAsid, TLinAddr& aLinAddr, TSizeT aSize, TBool aDemandPaged)
 	{
 	TRACE(("MM::VirtualAlloc(?,%d,0x%08x,%d)",aOsAsid,aSize,aDemandPaged));
 	TUint pdeType = aDemandPaged ? EVirtualSlabTypeDemandPaged : 0;
@@ -870,7 +876,7 @@ TInt MM::VirtualAlloc(TInt aOsAsid, TLinAddr& aLinAddr, TUint aSize, TBool aDema
 	}
 
 
-void MM::VirtualFree(TInt aOsAsid, TLinAddr aLinAddr, TUint aSize)
+void MM::VirtualFree(TInt aOsAsid, TLinAddr aLinAddr, TSizeT aSize)
 	{
 	TRACE(("MM::VirtualFree(%d,0x%08x,0x%08x)",aOsAsid,aLinAddr,aSize));
 	AddressSpace[aOsAsid]->FreeVirtualMemory(aLinAddr, aSize);
@@ -988,7 +994,7 @@ void MM::Panic(MM::TMemModelPanic aPanic)
 //
 //
 
-TUint MM::BytesToPages(TUint aBytes)
+TUint MM::BytesToPages(TSizeT aBytes)
 	{
 	if(aBytes&KPageMask)
 		Panic(EBadBytesToPages);
@@ -996,13 +1002,13 @@ TUint MM::BytesToPages(TUint aBytes)
 	}
 
 
-TUint MM::RoundToPageSize(TUint aSize)
+TSizeT MM::RoundToPageSize(TSizeT aSize)
 	{
 	return (aSize+KPageMask)&~KPageMask;
 	}
 
 
-TUint MM::RoundToPageCount(TUint aSize)
+TUint MM::RoundToPageCount(TSizeT aSize)
 	{
 	return (aSize+KPageMask)>>KPageShift;
 	}
@@ -1018,7 +1024,7 @@ TUint MM::RoundToPageShift(TUint aShift)
 //
 //
 
-void MM::ValidateLocalIpcAddress(TLinAddr aAddr, TUint aSize, TBool aWrite)
+void MM::ValidateLocalIpcAddress(TLinAddr aAddr, TSizeT aSize, TBool aWrite)
 	{
 	__NK_ASSERT_DEBUG(aSize);
 
@@ -1042,7 +1048,7 @@ void MM::ValidateLocalIpcAddress(TLinAddr aAddr, TUint aSize, TBool aWrite)
 		MM::UserPermissionFault(aAddr,aWrite);
 		}
 
-	if(end<(TLinAddr)KUserMemoryLimit)
+	if(end<(TLinAddr)KUserMemoryLimit || (IsLargeAddress(aAddr) && IsLargeAddress(end)))
 		return; // user memory is safe
 	
 	// Compare the current thread's process os asid to kernel asid, no need to 

@@ -283,7 +283,7 @@ void RomOriginalPages(TPhysAddr*& aPages, TUint& aPageCount)
 
 TBool IsUnpagedRom(TLinAddr aBase, TUint aSize)
 	{
-	TUint offset = aBase-DRomMemoryManager::TheManager.iBase;
+	TLinAddr offset = aBase-DRomMemoryManager::TheManager.iBase;	// not cut: an address 4 GB above the ROM is not ROM
 	TUint limit = DRomMemoryManager::TheManager.iPagedStart;
 	if(offset>=limit)
 		return false;

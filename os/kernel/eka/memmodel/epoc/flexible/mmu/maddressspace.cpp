@@ -102,7 +102,7 @@ void DAddressSpace::Init2()
 	// mark primary i/o region as already allocated...
 	__ASSERT_COMPILE(((KPrimaryIOBase|KPrimaryIOEnd)&KChunkMask)==0); // region must be chunk aligned to avoid PDE type conflicts with any new allocations
 	TLinAddr addr;
-	TUint size;
+	TSizeT size;
 	r = KernelAddressSpace.AllocateVirtualMemory(addr,size,KPrimaryIOBase,KPrimaryIOEnd-KPrimaryIOBase,0);
 	__NK_ASSERT_ALWAYS(r==KErrNone);
 #if defined(__SYMBIAN_LP64__)
@@ -131,9 +131,14 @@ void DAddressSpace::Init2()
 
 
 DAddressSpace::DAddressSpace()
-	: iMappings(&TheAddressSpaceMappingLock,iLock)
+	: iMappings(&TheAddressSpaceMappingLock,iLock), iLargeAllocator(0), iSmallOnly(EFalse)
 	{
 	}
+
+
+/** What the board needs for the large region of an address space (BoardSetLargeDirectory, mpdalloc.cpp). */
+extern TInt BoardNewLargeRoot(TInt aOsAsid);
+extern void BoardDeleteLargeRoot(TInt aOsAsid);
 
 
 TInt DAddressSpace::New(TPhysAddr& aPageDirectory)
@@ -162,6 +167,8 @@ TInt DAddressSpace::New(TPhysAddr& aPageDirectory)
 			else
 				{
 				r = info->Construct(osAsid,KUserLocalDataBase,KUserLocalDataEnd);
+				if(r==KErrNone && osAsid!=(TInt)KKernelOsAsid)
+					r = BoardNewLargeRoot(osAsid);
 				if(r!=KErrNone)
 					{
 					info->Close();
@@ -193,9 +200,42 @@ DAddressSpace::~DAddressSpace()
 
 	TInt osAsid = iOsAsid;
 	AddressSpace[osAsid] = 0;
+	PageDirectories.FreeLarge(osAsid);
 	PageDirectories.Free(osAsid);
 	InvalidateTLBForAsid(osAsid);
+	BoardDeleteLargeRoot(osAsid);
+	delete iLargeAllocator;
 	OsAsidAllocator.Free(osAsid);
+	}
+
+
+/** From this size on a program's memory goes to its large region at once; the small window is for the rest. */
+const TSizeT KLargeRequest = 0x40000000;
+
+/** @pre The address space is locked. */
+TInt DAddressSpace::AllocateLarge(TLinAddr& aAddr, TSizeT& aSize, TSizeT aRequestedSize, TUint aPdeType)
+	{
+	if(!iLargeAllocator)
+		{
+		RVirtualAllocator* large = new RVirtualAllocator;
+		if(!large)
+			return KErrNoMemory;
+		const TInt r = large->Construct(KUserLargeBase,KUserLargeEnd,ENumVirtualAllocTypes,iLock);
+		if(r!=KErrNone)
+			{
+			delete large;
+			return r;
+			}
+		iLargeAllocator = large;
+		}
+	TInt r = iLargeAllocator->Alloc(aAddr,aSize,0,aRequestedSize,aPdeType);
+	if(r==KErrNone)
+		{
+		r = PageDirectories.AddLarge(iOsAsid,aAddr,aSize);
+		if(r!=KErrNone)
+			iLargeAllocator->Free(aAddr,aSize);
+		}
+	return r;
 	}
 
 
@@ -219,12 +259,17 @@ void DAddressSpace::Unlock()
 	}
 
 
-TInt DAddressSpace::AllocateVirtualMemory(TLinAddr& aAddr, TUint& aSize, TLinAddr aRequestedAddr, TUint aRequestedSize, TUint aPdeType)
+TInt DAddressSpace::AllocateVirtualMemory(TLinAddr& aAddr, TSizeT& aSize, TLinAddr aRequestedAddr, TSizeT aRequestedSize, TUint aPdeType)
 	{
 	TRACE(("DAddressSpace::AllocateVirtualMemory(?,?,0x%08x,0x%08x,%d) osAsid=%d",aRequestedAddr,aRequestedSize,aPdeType,iOsAsid));
 	__NK_ASSERT_DEBUG(aPdeType<ENumVirtualAllocTypes);
 	Lock();
-	TInt r = iVirtualAllocator.Alloc(aAddr,aSize,aRequestedAddr,aRequestedSize,aPdeType);
+	const TBool large = iOsAsid!=(TInt)KKernelOsAsid && !aRequestedAddr && !iSmallOnly;	// may go to the large region
+	TInt r = KErrNoMemory;
+	if(!large || aRequestedSize<KLargeRequest)
+		r = iVirtualAllocator.Alloc(aAddr,aSize,aRequestedAddr,aRequestedSize,aPdeType);
+	if(r==KErrNoMemory && large)
+		r = AllocateLarge(aAddr,aSize,aRequestedSize,aPdeType);
 	if(r==KErrNone)
 		Open();
 	Unlock();
@@ -233,7 +278,7 @@ TInt DAddressSpace::AllocateVirtualMemory(TLinAddr& aAddr, TUint& aSize, TLinAdd
 	}
 
 
-TInt DAddressSpace::AllocateUserGlobalVirtualMemory(TLinAddr& aAddr, TUint& aSize, TLinAddr aRequestedAddr, TUint aRequestedSize, TUint aPdeType)
+TInt DAddressSpace::AllocateUserGlobalVirtualMemory(TLinAddr& aAddr, TSizeT& aSize, TLinAddr aRequestedAddr, TSizeT aRequestedSize, TUint aPdeType)
 	{
 	TRACE(("DAddressSpace::AllocateUserGlobalVirtualMemory(?,?,0x%08x,0x%08x,%d)",aRequestedAddr,aRequestedSize,aPdeType));
 	__NK_ASSERT_DEBUG(aPdeType<ENumVirtualAllocTypes);
@@ -245,13 +290,15 @@ TInt DAddressSpace::AllocateUserGlobalVirtualMemory(TLinAddr& aAddr, TUint& aSiz
 	}
 
 
-void DAddressSpace::FreeVirtualMemory(TLinAddr aAddr, TUint aSize)
+void DAddressSpace::FreeVirtualMemory(TLinAddr aAddr, TSizeT aSize)
 	{
 	TRACE(("DAddressSpace::FreeVirtualMemory(0x%08x,0x%08x) osAsid=%d",aAddr, aSize, iOsAsid));
 	Lock();
 	TBool global = iOsAsid==(TInt)KKernelOsAsid && UserGlobalVirtualAllocator.InRange(aAddr,aSize);
 	if(global)
 		UserGlobalVirtualAllocator.Free(aAddr,aSize);
+	else if(aAddr>=KUserLargeBase && aAddr<KUserLargeEnd)
+		iLargeAllocator->Free(aAddr,aSize);
 	else
 		iVirtualAllocator.Free(aAddr,aSize);
 	Unlock();
@@ -260,7 +307,7 @@ void DAddressSpace::FreeVirtualMemory(TLinAddr aAddr, TUint aSize)
 	}
 
 
-TInt DAddressSpace::AllocateUserCommonVirtualMemory(TLinAddr& aAddr, TUint& aSize, TLinAddr aRequestedAddr, TUint aRequestedSize, TUint aPdeType)
+TInt DAddressSpace::AllocateUserCommonVirtualMemory(TLinAddr& aAddr, TSizeT& aSize, TLinAddr aRequestedAddr, TSizeT aRequestedSize, TUint aPdeType)
 	{
 	TRACE(("DAddressSpace::AllocateUserCommonVirtualMemory(?,?,0x%08x,0x%08x,%d)",aRequestedAddr,aRequestedSize,aPdeType));
 	__NK_ASSERT_DEBUG(aPdeType<ENumVirtualAllocTypes);
@@ -272,7 +319,7 @@ TInt DAddressSpace::AllocateUserCommonVirtualMemory(TLinAddr& aAddr, TUint& aSiz
 	}
 
 
-void DAddressSpace::FreeUserCommonVirtualMemory(TLinAddr aAddr, TUint aSize)
+void DAddressSpace::FreeUserCommonVirtualMemory(TLinAddr aAddr, TSizeT aSize)
 	{
 	TRACE(("DAddressSpace::FreeUserCommonVirtualMemory(0x%08x,0x%08x)",aAddr,aSize));
 	KernelAddressSpace.Lock();
@@ -313,7 +360,7 @@ DMemoryMapping* DAddressSpace::GetMapping(TLinAddr aAddr)
 	}
 
 
-DMemoryMapping* DAddressSpace::FindMapping(TLinAddr aAddr, TUint aSize, TUint& aOffsetInMapping, TUint& aInstanceCount)
+DMemoryMapping* DAddressSpace::FindMapping(TLinAddr aAddr, TSizeT aSize, TSizeT& aOffsetInMapping, TUint& aInstanceCount)
 	{
 	__ASSERT_CRITICAL;
 
@@ -321,14 +368,14 @@ DMemoryMapping* DAddressSpace::FindMapping(TLinAddr aAddr, TUint aSize, TUint& a
 
 	// find mapping...
 	iMappings.ReadLock();
-	TUint dummy;
+	TSizeT dummy;
 	DMemoryMapping* mapping = (DMemoryMapping*)iMappings.Find(aAddr,dummy);
 	if(mapping && mapping->IsAttached())
 		{
 		// found mapping, check addresses are in range...
-		TUint offset = aAddr-mapping->Base();
-		TUint end = offset+aSize;
-		if(offset<end && end<=mapping->iSizeInPages<<KPageShift)
+		TSizeT offset = aAddr-mapping->Base();
+		TSizeT end = offset+aSize;
+		if(offset<end && end<=(TSizeT)mapping->iSizeInPages<<KPageShift)
 			{
 			// addresses OK, get a reference on the mapping before releasing list lock...
 			aOffsetInMapping = offset;
@@ -343,7 +390,7 @@ DMemoryMapping* DAddressSpace::FindMapping(TLinAddr aAddr, TUint aSize, TUint& a
 	}
 
 
-TBool DAddressSpace::CheckPdeType(TLinAddr aAddr, TUint aSize, TUint aPdeType)
+TBool DAddressSpace::CheckPdeType(TLinAddr aAddr, TSizeT aSize, TUint aPdeType)
 	{
 	TRACE(("DAddressSpace::CheckPdeType(0x%08x,0x%08x,%d) osAsid=%d",aAddr, aSize, aPdeType, iOsAsid));
 	TBool r;
@@ -351,7 +398,8 @@ TBool DAddressSpace::CheckPdeType(TLinAddr aAddr, TUint aSize, TUint aPdeType)
 	if(iOsAsid==(TInt)KKernelOsAsid && UserGlobalVirtualAllocator.InRange(aAddr,aSize))
 		r = UserGlobalVirtualAllocator.CheckSlabType(aAddr,aSize,aPdeType);
 	else
-		r = iVirtualAllocator.CheckSlabType(aAddr,aSize,aPdeType);
+		r = (aAddr>=KUserLargeBase && aAddr<KUserLargeEnd) ? iLargeAllocator && iLargeAllocator->CheckSlabType(aAddr,aSize,aPdeType)
+			: iVirtualAllocator.CheckSlabType(aAddr,aSize,aPdeType);
 	TRACE(("DAddressSpace::CheckPdeType returns %d",r));
 	Unlock();
 	return r;
@@ -373,7 +421,7 @@ void DAddressSpace::Dump()
 		{
 		--virt;
 		iMappings.ReadLock();
-		TUint offsetInMapping = 0;
+		TSizeT offsetInMapping = 0;
 		DMemoryMapping* mapping = (DMemoryMapping*)iMappings.Find(virt,offsetInMapping);
 		if(mapping)
 			{

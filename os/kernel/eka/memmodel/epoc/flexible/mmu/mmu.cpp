@@ -540,6 +540,10 @@ lp64_pd_walk:
 	}
 
 
+#if defined(__SYMBIAN_LP64__)
+TUint64 Lp64MaxFreeRam;		// K::MaxFreeRam without its end at 2 GB
+#endif
+
 void Mmu::Init2FinalCommon()
 	{
 	__KTRACE_OPT2(KBOOT,KMMU,Kern::Printf("Mmu::Init2FinalCommon"));
@@ -560,6 +564,7 @@ void Mmu::Init2FinalCommon()
 	TUint maxFreePages = FreeRamInPages();
 #if defined(__SYMBIAN_LP64__)
 	K::MaxFreeRam = maxFreePages>(TUint)(KMaxTInt>>KPageShift) ? KMaxTInt : (TInt)(maxFreePages*KPageSize);
+	Lp64MaxFreeRam = (TUint64)maxFreePages << KPageShift;
 #else
 	K::MaxFreeRam = maxFreePages*KPageSize;
 #endif
@@ -743,7 +748,7 @@ TInt Mmu::HandlePageFault(TLinAddr aPc, TLinAddr aFaultAddress, TUint aAccessPer
 	// work out address space for aFaultAddress...
 	TUint osAsid = faultOsAsid;
 	TLinAddr addr = aFaultAddress;
-	if(thread->iAliasLinAddr && TUint(addr - thread->iAliasLinAddr) < TUint(KPageSize))
+	if(thread->iAliasLinAddr && addr - thread->iAliasLinAddr < (TLinAddr)KPageSize)
 		{
 		// Address in aliased memory...
 		addr = (addr - thread->iAliasLinAddr) + thread->iAliasTarget;
@@ -751,7 +756,7 @@ TInt Mmu::HandlePageFault(TLinAddr aPc, TLinAddr aFaultAddress, TUint aAccessPer
 		// a reference on it as one was already opened when the alias was created.
 		osAsid = thread->iAliasProcess->OsAsid();
 		}
-	else if(addr>=KGlobalMemoryBase)
+	else if(addr>=KGlobalMemoryBase && !IsLargeAddress(addr))
 		{
 		// Address in global region, so look it up in kernel's address space...
 		osAsid = KKernelOsAsid;
@@ -789,7 +794,7 @@ TInt Mmu::HandlePageFault(TLinAddr aPc, TLinAddr aFaultAddress, TUint aAccessPer
 #endif
 
 	// find mapping...
-	TUint offsetInMapping;
+	TSizeT offsetInMapping;
 	TUint mapInstanceCount;
 	DMemoryMapping* mapping = MM::FindMappingInAddressSpace(osAsid, addr, 1, offsetInMapping, mapInstanceCount);
 //	TRACE(("%O mapping=0x%08x",TheCurrentThread,mapping));
@@ -2306,7 +2311,7 @@ TInt M::CreateVirtualPinObject(TVirtualPinObject*& aPinObject)
 TInt M::PinVirtualMemory(TVirtualPinObject* aPinObject, TLinAddr aStart, TUint aSize, DThread* aThread)
 	{
 	__ASSERT_CRITICAL;
-	TUint offsetInMapping;
+	TSizeT offsetInMapping;
 	TUint mapInstanceCount;
 	DMemoryMapping* mapping = MM::FindMappingInThread(	(DMemModelThread*)aThread, 
 														aStart, 
@@ -2357,7 +2362,7 @@ TInt M::CreateAndPinVirtualMemory(TVirtualPinObject*& aPinObject, TLinAddr aStar
 	{
 	__ASSERT_CRITICAL;
 	aPinObject = 0;
-	TUint offsetInMapping;
+	TSizeT offsetInMapping;
 	TUint mapInstanceCount;
 	DMemoryMapping* mapping = MM::FindMappingInThread(	(DMemModelThread*)&Kern::CurrentThread(), 
 														aStart, 
@@ -2442,7 +2447,7 @@ TInt M::PinPhysicalMemory(TPhysicalPinObject* aPinObject, TLinAddr aStart, TUint
 				TPhysAddr& aAddress, TPhysAddr* aPages, TUint32& aMapAttr, TUint& aColour, DThread* aThread)
 	{
 	__ASSERT_CRITICAL;
-	TUint offsetInMapping;
+	TSizeT offsetInMapping;
 	TUint mapInstanceCount;
 	DMemoryMapping* mapping = MM::FindMappingInThread(	(DMemModelThread*)aThread, 
 														aStart, 
@@ -2537,7 +2542,7 @@ TInt M::MapAndPinMemory(TKernelMapObject* aMapObject, DThread* aThread, TLinAddr
 						TUint aSize, TUint aMapAttributes, TLinAddr& aKernelAddr, TPhysAddr* aPages)
 	{
 	__ASSERT_CRITICAL;
-	TUint offsetInMapping;
+	TSizeT offsetInMapping;
 	TUint mapInstanceCount;
 	DMemoryMapping* mapping = MM::FindMappingInThread(	(DMemModelThread*)aThread, 
 														aStart, 

@@ -212,14 +212,14 @@ public:
 	virtual TInt AdjustDoubleEnded(TInt aBottom, TInt aTop);
 	virtual TInt CheckAccess();
 #if defined(__SYMBIAN_LP64__)
-	virtual TInt Commit(TInt aOffset, TInt aSize, TCommitType aCommitType=DChunk::ECommitDiscontiguous, TPhysAddr* aExtraArg=0);
+	virtual TInt Commit(TChunkSize aOffset, TChunkSize aSize, TCommitType aCommitType=DChunk::ECommitDiscontiguous, TPhysAddr* aExtraArg=0);
 #else
-	virtual TInt Commit(TInt aOffset, TInt aSize, TCommitType aCommitType=DChunk::ECommitDiscontiguous, TUint32* aExtraArg=0);
+	virtual TInt Commit(TChunkSize aOffset, TChunkSize aSize, TCommitType aCommitType=DChunk::ECommitDiscontiguous, TUint32* aExtraArg=0);
 #endif
 	virtual TInt Allocate(TInt aSize, TInt aGuard=0, TInt aAlign=0);
-	virtual TInt Decommit(TInt aOffset, TInt aSize);
-	virtual TInt Lock(TInt aOffset, TInt aSize);
-	virtual TInt Unlock(TInt aOffset, TInt aSize);
+	virtual TInt Decommit(TChunkSize aOffset, TChunkSize aSize);
+	virtual TInt Lock(TChunkSize aOffset, TChunkSize aSize);
+	virtual TInt Unlock(TChunkSize aOffset, TChunkSize aSize);
 	virtual TInt Address(TInt aOffset, TInt aSize, TLinAddr& aKernelAddress);
 #if defined(__SYMBIAN_LP64__)
 	virtual TInt PhysicalAddress(TInt aOffset, TInt aSize, TLinAddr& aKernelAddress, TPhysAddr& aPhysicalAddress, TPhysAddr* aPhysicalPageList=NULL);
@@ -235,12 +235,12 @@ public:
 	void SetFixedAddress(TLinAddr aAddr, TInt aInitialSize);
 	TInt SetAttributes(SChunkCreateInfo& aInfo);
 #if defined(__SYMBIAN_LP64__)
-	TInt DoCommit(TInt aOffset, TInt aSize, TCommitType aCommitType=DChunk::ECommitDiscontiguous, TPhysAddr* aExtraArg=0);
+	TInt DoCommit(TChunkSize aOffset, TChunkSize aSize, TCommitType aCommitType=DChunk::ECommitDiscontiguous, TPhysAddr* aExtraArg=0);
 #else
-	TInt DoCommit(TInt aOffset, TInt aSize, TCommitType aCommitType=DChunk::ECommitDiscontiguous, TUint32* aExtraArg=0);
+	TInt DoCommit(TChunkSize aOffset, TChunkSize aSize, TCommitType aCommitType=DChunk::ECommitDiscontiguous, TUint32* aExtraArg=0);
 #endif
-	void DoDecommit(TInt aOffset, TInt aSize);
-	TInt CheckRegion(TInt& aOffset, TInt& aSize);
+	void DoDecommit(TChunkSize aOffset, TChunkSize aSize);
+	TInt CheckRegion(TChunkSize& aOffset, TChunkSize& aSize);
 public:
 	TBitMapAllocator* iPageBitMap;		// NULL if not disconnected chunk
 	TBitMapAllocator* iPermanentPageBitMap;

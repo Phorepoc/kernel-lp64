@@ -25,6 +25,7 @@
 #include "mpdalloc.h"
 #include "mobject.h"
 #include "cache_maintenance.inl"
+#include "mptalloc.h"
 
 
 // check enough space for page directories...
@@ -244,3 +245,96 @@ void PageDirectoryAllocator::Free(TUint aOsAsid)
 	RamAllocLock::Unlock();
 	}
 
+
+//
+// The large region of a program (KUserLargeBase..KUserLargeEnd)
+//
+// One page directory of 4 KB covers 1 GB, KChunkSize for each entry. It is a page from the allocator of the page tables: the same size and the
+// same kind of memory, fixed in RAM and visible to the kernel. The level above belongs to the board (BoardSetLargeDirectory).
+//
+
+const TUint KLargePdShift = 30;
+const TUint KLargePds = (TUint)((KUserLargeEnd-KUserLargeBase)>>KLargePdShift);
+const TUint KPdesInLargePd = 1u<<(KLargePdShift-KChunkShift);
+
+__ASSERT_COMPILE(KPdesInLargePd*sizeof(TPde)==(TUint)KPageTableSize);
+__ASSERT_COMPILE(KPageTableSize==KPageSize);
+__ASSERT_COMPILE(((KUserLargeBase|KUserLargeEnd)&((1u<<KLargePdShift)-1))==0);
+
+/** The directories of each address space by their linear addresses; 0 for a program without large memory. */
+static TPde** LargePds[KNumOsAsids];
+
+/** What an address without a directory reads: no entry. Nothing is ever written here. */
+static TPde NoLargePd[KPdesInLargePd] __attribute__((aligned(4096)));
+
+/** The level above: entry aIndex (1 GB each, from KUserLargeBase) of this address space refers to the directory at aPd, or to nothing (0). */
+extern void BoardSetLargeDirectory(TInt aOsAsid, TUint aIndex, TPhysAddr aPd);
+
+
+TPde* Mmu::LargePageDirectoryEntry(TInt aOsAsid, TLinAddr aAddress)
+	{
+	const TUint pde = (TUint)(aAddress>>KChunkShift)&(KPdesInLargePd-1);
+	TPde** pds = LargePds[aOsAsid];
+	TPde* pd = pds ? pds[(aAddress-KUserLargeBase)>>KLargePdShift] : 0;
+	return (pd ? pd : NoLargePd)+pde;
+	}
+
+
+TInt PageDirectoryAllocator::AddLarge(TInt aOsAsid, TLinAddr aAddr, TSizeT aSize)
+	{
+	TRACE(("PageDirectoryAllocator::AddLarge(%d,0x%lx,0x%lx)",aOsAsid,aAddr,aSize));
+	__NK_ASSERT_DEBUG(aAddr>=KUserLargeBase && aAddr+aSize<=KUserLargeEnd && aSize);
+
+	if(!LargePds[aOsAsid])
+		{
+		TPde** pds = (TPde**)Kern::AllocZ(KLargePds*sizeof(TPde*));
+		if(!pds)
+			return KErrNoMemory;
+		__e32_memory_barrier();
+		LargePds[aOsAsid] = pds;
+		}
+
+	TPde** pds = LargePds[aOsAsid];
+	const TUint last = (TUint)((aAddr+aSize-1-KUserLargeBase)>>KLargePdShift);
+	for(TUint i = (TUint)((aAddr-KUserLargeBase)>>KLargePdShift); i<=last; ++i)
+		{
+		if(pds[i])
+			continue;
+		::PageTables.Lock();
+		TPte* pt = ::PageTables.Alloc(EFalse); // all entries clear
+		TPhysAddr phys = pt ? Mmu::PageTablePhysAddr(pt) : 0;
+		::PageTables.Unlock();
+		if(!pt)
+			return KErrNoMemory; // those made so far serve the next request
+		MmuLock::Lock();
+		pds[i] = (TPde*)pt;
+		BoardSetLargeDirectory(aOsAsid,i,phys);
+		MmuLock::Unlock();
+		}
+	return KErrNone;
+	}
+
+
+void PageDirectoryAllocator::FreeLarge(TInt aOsAsid)
+	{
+	TPde** pds = LargePds[aOsAsid];
+	if(!pds)
+		return;
+	TRACE(("PageDirectoryAllocator::FreeLarge(%d)",aOsAsid));
+
+	// no processor may still find them...
+	MmuLock::Lock();
+	LargePds[aOsAsid] = 0;
+	for(TUint i = 0; i<KLargePds; ++i)
+		if(pds[i])
+			BoardSetLargeDirectory(aOsAsid,i,0);
+	MmuLock::Unlock();
+	InvalidateTLBForAsid(aOsAsid);
+
+	::PageTables.Lock();
+	for(TUint i = 0; i<KLargePds; ++i)
+		if(pds[i])
+			::PageTables.Free((TPte*)pds[i]);
+	::PageTables.Unlock();
+	Kern::Free(pds);
+	}

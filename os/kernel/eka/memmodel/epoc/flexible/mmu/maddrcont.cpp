@@ -282,7 +282,7 @@ TAny* RAddressedContainer::Find(TLinAddr aAddress)
 	}
 
 
-TAny* RAddressedContainer::Find(TLinAddr aAddress, TUint& aOffset)
+TAny* RAddressedContainer::Find(TLinAddr aAddress, TSizeT& aOffset)
 	{
 	if(iReadLock)
 		__NK_ASSERT_DEBUG(iReadLock->HeldByCurrentThread());

@@ -28,6 +28,62 @@ static RStaticSlabAllocator<RPageArray::TSegment,KPageArraySegmentBase,KPageArra
 // RPageArray::TSegment
 //
 
+RPageArray::TSegment* RPageArray::TSegmentTable::NoSegment;
+
+
+TInt RPageArray::TSegmentTable::Construct(TUint aNumSegments)
+	{
+	if(aNumSegments<=KFlatSegments)
+		iList = Kern::AllocZ(aNumSegments*sizeof(TSegment*));
+	else
+		{
+		iList = Kern::AllocZ(((aNumSegments+KBlockSize-1)>>KBlockShift)*sizeof(TSegment**));
+		if(iList)
+			iList = (TAny*)((TLinAddr)iList+1);
+		}
+	return iList ? KErrNone : KErrNoMemory;
+	}
+
+
+void RPageArray::TSegmentTable::Free(TUint aNumSegments)
+	{
+	if(!HasBlocks())
+		Kern::Free(iList);
+	else
+		{
+		TSegment*** blocks = Blocks();
+		for(TUint i=(aNumSegments+KBlockSize-1)>>KBlockShift; i-->0; )
+			Kern::Free(blocks[i]);
+		Kern::Free(blocks);
+		}
+	iList = 0;
+	}
+
+
+TBool RPageArray::TSegmentTable::MakeBlock(TUint aSegment)
+	{
+	__NK_ASSERT_DEBUG(!MmuLock::IsHeld());
+	if(!HasBlocks())
+		return ETrue;
+	TSegment*** at = Blocks()+(aSegment>>KBlockShift);
+	if(*at)
+		return ETrue;
+	// (the kernel heap's mutex ranks below the memory objects'; the heap's own array is a flat one)
+	TSegment** block = (TSegment**)Kern::AllocZ(KBlockSize*sizeof(TSegment*));
+	if(!block)
+		return EFalse;
+	MmuLock::Lock();
+	if(!*at)
+		{
+		*at = block;
+		block = 0;
+		}
+	MmuLock::Unlock();
+	Kern::Free(block);	// someone else made it first
+	return ETrue;
+	}
+
+
 RPageArray::TSegment* RPageArray::TSegment::New()
 	{
 	__NK_ASSERT_DEBUG(!MmuLock::IsHeld());
@@ -188,7 +244,7 @@ nothing_found:
 		return 0;
 		}
 
-	TSegment** pS = iSegments+(index>>KPageArraySegmentShift);
+	TSegmentPtr pS = iSegments+(index>>KPageArraySegmentShift);
 	TPhysAddr* p;
 	TUint limit;
 
@@ -274,7 +330,7 @@ void RPageArray::TIter::Add(TUint aCount, const TPhysAddr* aPages)
 
 	TUint index = iIndex;
 	TUint endIndex = index+aCount;
-	TSegment** pS = iSegments+(index>>KPageArraySegmentShift);
+	TSegmentPtr pS = iSegments+(index>>KPageArraySegmentShift);
 	do
 		{
 		// get segment...
@@ -312,7 +368,7 @@ void RPageArray::TIter::AddContiguous(TUint aCount, TPhysAddr aPhysAddr)
 
 	TUint index = iIndex;
 	TUint endIndex = index+aCount;
-	TSegment** pS = iSegments+(index>>KPageArraySegmentShift);
+	TSegmentPtr pS = iSegments+(index>>KPageArraySegmentShift);
 
 	do
 		{
@@ -359,7 +415,7 @@ TUint RPageArray::TIter::Find(TIter& aPageList)
 	MmuLock::Lock();
 	TUint index = iIndex;
 	TUint endIndex = iEndIndex;
-	TSegment** pS = iSegments+(index>>KPageArraySegmentShift);
+	TSegmentPtr pS = iSegments+(index>>KPageArraySegmentShift);
 	TUint nextIndex = (index+KPageArraySegmentSize)&~KPageArraySegmentMask;
 
 	// search for first page...
@@ -367,8 +423,13 @@ TUint RPageArray::TIter::Find(TIter& aPageList)
 		{
 		TSegment* s = *pS;
 		if(!s)
-			index = nextIndex;
-		else
+			{
+			pS.iSegment = iSegments.Next(pS.iSegment,(endIndex+KPageArraySegmentMask)>>KPageArraySegmentShift);
+			index = pS.iSegment<<KPageArraySegmentShift;
+			MmuLock::Flash();
+			nextIndex = index+KPageArraySegmentSize;
+			continue;
+			}
 			{
 			// search segment...
 			TPhysAddr* p = s->iPages+(index&KPageArraySegmentMask);
@@ -442,7 +503,7 @@ TUint RPageArray::TIter::RemoveFind(TIter& aPageList)
 
 	TUint index = iIndex;
 	TUint endIndex = iEndIndex;
-	TSegment** pS = iSegments+(index>>KPageArraySegmentShift);
+	TSegmentPtr pS = iSegments+(index>>KPageArraySegmentShift);
 	TUint nextIndex = (index+KPageArraySegmentSize)&~KPageArraySegmentMask;
 
 	// search for first page...
@@ -450,8 +511,13 @@ TUint RPageArray::TIter::RemoveFind(TIter& aPageList)
 		{
 		TSegment* s = *pS;
 		if(!s)
-			index = nextIndex;
-		else
+			{
+			pS.iSegment = iSegments.Next(pS.iSegment,(endIndex+KPageArraySegmentMask)>>KPageArraySegmentShift);
+			index = pS.iSegment<<KPageArraySegmentShift;
+			MmuLock::Flash();
+			nextIndex = index+KPageArraySegmentSize;
+			continue;
+			}
 			{
 			// search segment...
 			TPhysAddr* p = s->iPages+(index&KPageArraySegmentMask);
@@ -529,7 +595,7 @@ TUint RPageArray::TIter::Remove(TUint aMaxCount, TPhysAddr* aPages)
 	if(index==endIndex)
 		return 0;
 
-	TSegment** pS = iSegments+(index>>KPageArraySegmentShift);
+	TSegmentPtr pS = iSegments+(index>>KPageArraySegmentShift);
 
 	MmuLock::Lock();
 
@@ -591,7 +657,7 @@ void RPageArray::TIter::VetoUnmap()
 	if(index==endIndex)
 		return;
 
-	TSegment** pS = iSegments+(index>>KPageArraySegmentShift);
+	TSegmentPtr pS = iSegments+(index>>KPageArraySegmentShift);
 
 	MmuLock::Lock();
 
@@ -630,7 +696,7 @@ void RPageArray::TIter::VetoRestrict(TBool aPageMoving)
 
 	RPageArray::TState operation = 	aPageMoving ? RPageArray::EMoving : RPageArray::ERestrictingNA;
 
-	TSegment** pS = iSegments+(index>>KPageArraySegmentShift);
+	TSegmentPtr pS = iSegments+(index>>KPageArraySegmentShift);
 
 	MmuLock::Lock();
 
@@ -663,7 +729,7 @@ void RPageArray::TIter::VetoRestrict(TBool aPageMoving)
 	}
 	
 
-FORCE_INLINE void RPageArray::TIter::Set(RPageArray::TSegment** aSegments, TUint aIndex, TUint aEndIndex)
+FORCE_INLINE void RPageArray::TIter::Set(RPageArray::TSegmentTable aSegments, TUint aIndex, TUint aEndIndex)
 	{
 	iSegments = aSegments;
 	iIndex = aIndex;
@@ -697,16 +763,16 @@ void RPageArray::Init2B(DMutex* aLock)
 
 RPageArray::RPageArray()
 	{
-	__NK_ASSERT_DEBUG(!iSegments);
+	__NK_ASSERT_DEBUG(iSegments.IsNull());
 	}
 
 
 TInt RPageArray::Construct(TUint aMaxPages, TBool aPreallocateMemory)
 	{
 	iNumSegments = (aMaxPages+KPageArraySegmentMask)>>KPageArraySegmentShift;
-	iSegments = (TSegment**)Kern::AllocZ(iNumSegments*sizeof(TSegment*));
-	if(!iSegments)
-		return KErrNoMemory;
+	TInt r = iSegments.Construct(iNumSegments);
+	if(r!=KErrNone)
+		return r;
 
 	if(!aPreallocateMemory)
 		return KErrNone;
@@ -722,18 +788,17 @@ TInt RPageArray::PreallocateMemory()
 	__NK_ASSERT_DEBUG(!iPreallocatedMemory);
 	iPreallocatedMemory = true;
 
-	TSegment** pS = iSegments;
-	TSegment** pGEnd = pS+iNumSegments;
+	TSegmentPtr pS = iSegments+0;
 	do
 		{
 		if(!GetOrAllocateSegment(pS,1))
 			{
-			iNumSegments = pS-iSegments; // truncate to amount successfully allocated
+			iNumSegments = pS.iSegment; // truncate to amount successfully allocated
 			MmuLock::Unlock();
 			return KErrNoMemory;
 			}
 		}
-	while(++pS<pGEnd);
+	while((++pS).iSegment<iNumSegments);
 
 	MmuLock::Unlock();
 	return KErrNone;
@@ -742,14 +807,13 @@ TInt RPageArray::PreallocateMemory()
 
 RPageArray::~RPageArray()
 	{
-	TSegment** pS = iSegments;
-	if(pS)
+	if(!iSegments.IsNull())
 		{
-		TSegment** pGEnd = pS+iNumSegments;
+		TSegmentPtr pS = iSegments+0;
 		if(!iPreallocatedMemory)
 			{
 			// check all segments have already been deleted...
-			while(pS<pGEnd)
+			while(pS.iSegment<iNumSegments)
 				{
 #ifdef _DEBUG
 				if(*pS)
@@ -762,7 +826,7 @@ RPageArray::~RPageArray()
 		else
 			{
 			MmuLock::Lock();
-			while(pS<pGEnd)
+			while(pS.iSegment<iNumSegments)
 				{
 				__NK_ASSERT_DEBUG(*pS);
 				TSegment::Unlock(*pS);
@@ -771,20 +835,20 @@ RPageArray::~RPageArray()
 					(*pS)->Dump();
 #endif
 				__NK_ASSERT_DEBUG(!*pS);
-				TRACE2(("RPageArray::~RPageArray delete segment=%d",pS-iSegments));
+				TRACE2(("RPageArray::~RPageArray delete segment=%d",pS.iSegment));
 				++pS;
-				if(pS<pGEnd)
+				if(pS.iSegment<iNumSegments)
 					MmuLock::Flash();
 				}
 			MmuLock::Unlock();
 			}
 
-		Kern::Free(iSegments);
+		iSegments.Free(iNumSegments);
 		}
 	}
 
 
-RPageArray::TSegment* RPageArray::GetOrAllocateSegment(TSegment** aSegmentEntry, TUint aLockCount)
+RPageArray::TSegment* RPageArray::GetOrAllocateSegment(TSegmentPtr aSegmentEntry, TUint aLockCount)
 	{
 	__NK_ASSERT_DEBUG(MmuLock::IsHeld());
 	__NK_ASSERT_DEBUG(aLockCount);
@@ -801,9 +865,14 @@ RPageArray::TSegment* RPageArray::GetOrAllocateSegment(TSegment** aSegmentEntry,
 		// no segment, so allocate one...
 		MmuLock::Unlock();
 		s = TSegment::New();
+		TBool block = s && aSegmentEntry.MakeBlock();
 		MmuLock::Lock();
-		if(!s)
-			return s;
+		if(!block)
+			{
+			if(s)
+				TSegment::Unlock(s);
+			return 0;
+			}
 
 		// if someone else allocated one...
 		if(*aSegmentEntry)
@@ -815,7 +884,7 @@ RPageArray::TSegment* RPageArray::GetOrAllocateSegment(TSegment** aSegmentEntry,
 			}
 
 		// use new segment...
-		TRACE2(("RPageArray::GetOrAllocateSegment new segment=%d",aSegmentEntry-iSegments));
+		TRACE2(("RPageArray::GetOrAllocateSegment new segment=%d",aSegmentEntry.iSegment));
 		*aSegmentEntry = s;
 		if(--aLockCount)
 			s->Lock(aLockCount);
@@ -834,7 +903,7 @@ TInt RPageArray::Alloc(TUint aIndex, TUint aCount)
 
 	TUint index = aIndex;
 	TUint endIndex = aIndex+aCount;
-	TSegment** pS = iSegments+(index>>KPageArraySegmentShift);
+	TSegmentPtr pS = iSegments+(index>>KPageArraySegmentShift);
 	while(index<endIndex)
 		{
 		TUint nextIndex = (index+KPageArraySegmentSize)&~KPageArraySegmentMask;
@@ -870,7 +939,7 @@ void RPageArray::Free(TUint aIndex, TUint aCount)
 
 	TUint index = aIndex;
 	TUint endIndex = aIndex+aCount;
-	TSegment** pS = iSegments+(index>>KPageArraySegmentShift);
+	TSegmentPtr pS = iSegments+(index>>KPageArraySegmentShift);
 	while(index<endIndex)
 		{
 		__NK_ASSERT_DEBUG(*pS);
@@ -898,7 +967,7 @@ TInt RPageArray::AddStart(TUint aIndex, TUint aCount, TIter& aIter, TBool aAllow
 	TInt r;
 	TUint index = aIndex;
 	TUint endIndex = aIndex+aCount;
-	TSegment** pS = iSegments+(index>>KPageArraySegmentShift);
+	TSegmentPtr pS = iSegments+(index>>KPageArraySegmentShift);
 	while(index<endIndex)
 		{
 		TSegment* s = *pS;
@@ -907,9 +976,14 @@ TInt RPageArray::AddStart(TUint aIndex, TUint aCount, TIter& aIter, TBool aAllow
 			// no segment, so allocate one...
 			MmuLock::Unlock();
 			s = TSegment::New();
+			TBool block = s && pS.MakeBlock();
 			MmuLock::Lock();
-			if(!s)
+			if(!block)
+				{
+				if(s)
+					TSegment::Unlock(s);
 				goto no_memory;
+				}
 
 			// if someone else allocated one
 			if(*pS)
@@ -921,7 +995,7 @@ TInt RPageArray::AddStart(TUint aIndex, TUint aCount, TIter& aIter, TBool aAllow
 				}
 
 			// use new segment...
-			TRACE2(("RPageArray::AddStart new segment=%d",pS-iSegments));
+			TRACE2(("RPageArray::AddStart new segment=%d",pS.iSegment));
 			*pS = s;
 
 			// move on...
@@ -994,26 +1068,26 @@ void RPageArray::FindStart(TUint aIndex, TUint aCount, TIter& aIter)
 	}
 
 
-void RPageArray::Release(TSegment** aSegments, TUint aIndex, TUint aCount)
+void RPageArray::Release(TSegmentTable aSegments, TUint aIndex, TUint aCount)
 	{
 	__NK_ASSERT_DEBUG(aIndex+aCount>aIndex);
 
 	MmuLock::Lock();
 
-	TSegment** pS = aSegments+(aIndex>>KPageArraySegmentShift);
-	TSegment** pGLast = aSegments+((aIndex+aCount-1)>>KPageArraySegmentShift);
-	__NK_ASSERT_DEBUG(pS<=pGLast);
+	TSegmentPtr pS = aSegments+(aIndex>>KPageArraySegmentShift);
+	TUint last = (aIndex+aCount-1)>>KPageArraySegmentShift;
+	__NK_ASSERT_DEBUG(pS.iSegment<=last);
 	TUint flash = 0;
 	do
 		{
 		MmuLock::Flash(flash,KMaxPagesInOneGo);
 		if(TSegment::Unlock(*pS)==0)
 			{
-			TRACE2(("RPageArray::Release delete segment=%d",pS-aSegments));
+			TRACE2(("RPageArray::Release delete segment=%d",pS.iSegment));
 			}
 		++pS;
 		}
-	while(pS<=pGLast);
+	while(pS.iSegment<=last);
 
 	MmuLock::Unlock();
 	}
@@ -1024,7 +1098,7 @@ TPhysAddr* RPageArray::AddPageStart(TUint aIndex, TIter& aPageList)
 	__NK_ASSERT_DEBUG(aIndex<=iNumSegments*KPageArraySegmentSize);
 
 	MmuLock::Lock();
-	TSegment** pS = iSegments+(aIndex>>KPageArraySegmentShift);
+	TSegmentPtr pS = iSegments+(aIndex>>KPageArraySegmentShift);
 	TSegment* s = GetOrAllocateSegment(pS,1);
 	MmuLock::Unlock();
 
@@ -1043,7 +1117,7 @@ TPhysAddr* RPageArray::RemovePageStart(TUint aIndex, TIter& aPageList)
 
 	MmuLock::Lock();
 
-	TSegment** pS = iSegments+(aIndex>>KPageArraySegmentShift);
+	TSegmentPtr pS = iSegments+(aIndex>>KPageArraySegmentShift);
 	TSegment* s = *pS;
 	if(!s)
 		{
@@ -1101,7 +1175,7 @@ TPhysAddr* RPageArray::RestrictPageNAStart(TUint aIndex, TIter& aPageList)
 	__NK_ASSERT_DEBUG(MmuLock::IsHeld());
 	__NK_ASSERT_DEBUG(aIndex<=iNumSegments*KPageArraySegmentSize);
 
-	TSegment** pS = iSegments+(aIndex>>KPageArraySegmentShift);
+	TSegmentPtr pS = iSegments+(aIndex>>KPageArraySegmentShift);
 	TSegment* s = *pS;
 	if(!s)
 		return 0;
@@ -1127,7 +1201,7 @@ TPhysAddr* RPageArray::StealPageStart(TUint aIndex, TIter& aPageList)
 	__NK_ASSERT_DEBUG(MmuLock::IsHeld());
 	__NK_ASSERT_DEBUG(aIndex<=iNumSegments*KPageArraySegmentSize);
 
-	TSegment** pS = iSegments+(aIndex>>KPageArraySegmentShift);
+	TSegmentPtr pS = iSegments+(aIndex>>KPageArraySegmentShift);
 	TSegment* s = *pS;
 	__NK_ASSERT_DEBUG(s); // we only steal pages in the live list and these can not go away yet because we hold the RamAllocLock
 
@@ -1151,7 +1225,7 @@ TPhysAddr* RPageArray::MovePageStart(TUint aIndex, TIter& aPageList)
 	__NK_ASSERT_DEBUG(MmuLock::IsHeld());
 	__NK_ASSERT_DEBUG(aIndex <= iNumSegments*KPageArraySegmentSize);
 
-	TSegment** pS = iSegments+(aIndex>>KPageArraySegmentShift);
+	TSegmentPtr pS = iSegments+(aIndex>>KPageArraySegmentShift);
 	TSegment* s = *pS;
 	// The segment should always exist for a page that is being moved.
 	__NK_ASSERT_DEBUG(s);
@@ -1175,7 +1249,7 @@ void RPageArray::ReleasePage(TUint aIndex, TInt aDelta)
 	__NK_ASSERT_DEBUG(MmuLock::IsHeld());
 	__NK_ASSERT_DEBUG(aIndex<=iNumSegments*KPageArraySegmentSize);
 
-	TSegment** pS = iSegments+(aIndex>>KPageArraySegmentShift);
+	TSegmentPtr pS = iSegments+(aIndex>>KPageArraySegmentShift);
 	TSegment* s = *pS;
 	__NK_ASSERT_DEBUG(s); // must exist because FindPageStart/AddPageStart locked it
 
@@ -1185,7 +1259,7 @@ void RPageArray::ReleasePage(TUint aIndex, TInt aDelta)
 
 	if(TSegment::Unlock(*pS)==0)
 		{
-		TRACE2(("RPageArray::ReleasePage delete segment=%d",pS-iSegments));
+		TRACE2(("RPageArray::ReleasePage delete segment=%d",pS.iSegment));
 		}
 	}
 
@@ -1195,7 +1269,7 @@ TPhysAddr RPageArray::Page(TUint aIndex)
 	__NK_ASSERT_DEBUG(MmuLock::IsHeld());
 	__NK_ASSERT_DEBUG(aIndex<=iNumSegments*KPageArraySegmentSize);
 
-	TSegment** pS = iSegments+(aIndex>>KPageArraySegmentShift);
+	TSegmentPtr pS = iSegments+(aIndex>>KPageArraySegmentShift);
 	TSegment* s = *pS;
 	if(!s)
 		return ENotPresent;
@@ -1208,7 +1282,7 @@ TPhysAddr* RPageArray::PageEntry(TUint aIndex)
 	__NK_ASSERT_DEBUG(MmuLock::IsHeld());
 	__NK_ASSERT_DEBUG(aIndex<=iNumSegments*KPageArraySegmentSize);
 
-	TSegment** pS = iSegments+(aIndex>>KPageArraySegmentShift);
+	TSegmentPtr pS = iSegments+(aIndex>>KPageArraySegmentShift);
 	TSegment* s = *pS;
 	if(!s)
 		return NULL;
@@ -1220,7 +1294,7 @@ TUint RPageArray::PagingManagerData(TUint aIndex)
 	{
 	__NK_ASSERT_DEBUG(MmuLock::IsHeld());
 	__NK_ASSERT_DEBUG(aIndex<=iNumSegments*KPageArraySegmentSize);
-	TSegment** pS = iSegments+(aIndex>>KPageArraySegmentShift);
+	TSegmentPtr pS = iSegments+(aIndex>>KPageArraySegmentShift);
 	TSegment* s = *pS;
 	__NK_ASSERT_DEBUG(s);
 	TPhysAddr* p = &s->iPages[aIndex&KPageArraySegmentMask];
@@ -1250,7 +1324,7 @@ void RPageArray::SetPagingManagerData(TUint aIndex, TUint aValue)
 
 	__NK_ASSERT_DEBUG(MmuLock::IsHeld());
 	__NK_ASSERT_DEBUG(aIndex<=iNumSegments*KPageArraySegmentSize);
-	TSegment** pS = iSegments+(aIndex>>KPageArraySegmentShift);
+	TSegmentPtr pS = iSegments+(aIndex>>KPageArraySegmentShift);
 	TSegment* s = *pS;
 	__NK_ASSERT_DEBUG(s);
 	TPhysAddr* p = &s->iPages[aIndex&KPageArraySegmentMask];
@@ -1278,7 +1352,7 @@ TPhysAddr RPageArray::PhysAddr(TUint aIndex)
 	__NK_ASSERT_DEBUG(MmuLock::IsHeld());
 	__NK_ASSERT_DEBUG(aIndex<=iNumSegments*KPageArraySegmentSize);
 
-	TSegment** pS = iSegments+(aIndex>>KPageArraySegmentShift);
+	TSegmentPtr pS = iSegments+(aIndex>>KPageArraySegmentShift);
 	TSegment* s = *pS;
 	if(s)
 		{
