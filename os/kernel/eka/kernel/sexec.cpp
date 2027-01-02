@@ -2234,6 +2234,7 @@ TInt ExecHandler::ExecuteInSupervisorMode(TSupervisorFunction aFunction, TAny* a
 	}
 
 _LIT(KDriveZed, "Z:");
+_LIT(KSysBin32, "\\sys\\bin32\\");
 void ExecHandler::DllFileName(TInt aHandle, TDes8& aFileName)
 	{
 	__KTRACE_OPT(KEXEC,Kern::Printf("Exec::DllFileName %08x",aHandle));
@@ -2247,6 +2248,17 @@ void ExecHandler::DllFileName(TInt aHandle, TDes8& aFileName)
 	Kern::EndAccessCode();
 	if (pS)
 		P::NormalizeExecutableFileName(n);
+	// SoP64: \sys\bin32 holds copies of the libraries of the image. Their other files, resources above all, are on Z: only, and a
+	// library looks for them on the drive of this name: it is the one the library has in a 32-bit image.
+	const TInt drive = KDriveZed().Length();
+	if (n.Length() > drive + KSysBin32().Length() && n.Mid(drive, KSysBin32().Length()).CompareF(KSysBin32) == 0)
+		{
+		TUint8* const p = (TUint8*)n.Ptr();
+		const TInt end = drive + KSysBin32().Length() - 1;		// the backslash behind bin32
+		memmove(p + end - 2, p + end, n.Length() - end);
+		n.SetLength(n.Length() - 2);
+		p[0] = KDriveZed()[0];
+		}
 	Kern::KUDesPut(aFileName,n);
 	}
 
