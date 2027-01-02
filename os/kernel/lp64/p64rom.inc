@@ -378,6 +378,7 @@ static TLinAddr BuildRomFiles(TRomHeader& rh, TRomRootDirectoryList& aRoot)
 			h.iPriority = EPriorityForeground;
 			}
 		h.iS.iSecureId = hi.iUid3;
+		h.iS.iVendorId = hi.iVendorId;
 		// rombuild's rule (pdk tools/rombuild.py _header_caps): an EXE runs with its own header capabilities (its mmp's,
 		// p64image.py), one that names none keeps all; a DLL has all (a process loads only DLLs with at least its own, and
 		// ECom lists a plug-in only to a client whose capabilities are within the plug-in's -- every ROM process having
